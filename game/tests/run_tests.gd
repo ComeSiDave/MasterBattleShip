@@ -9,7 +9,12 @@ func _init() -> void:
 	for file in DirAccess.get_files_at("res://tests"):
 		if not (file.begins_with("test_") and file.ends_with(".gd")):
 			continue
-		var suite = load("res://tests/" + file).new()
+		var script: GDScript = load("res://tests/" + file)
+		if script == null or not script.can_instantiate():
+			printerr("FAIL %s: script does not compile" % file)
+			failed += 1
+			continue
+		var suite = script.new()
 		for method in suite.get_method_list():
 			if method.name.begins_with("test_"):
 				tests += 1
