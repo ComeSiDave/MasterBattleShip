@@ -24,7 +24,7 @@ Un'azione per turno, poi tocca all'IA.
 - **Nave diagonale → specchio**: gira di 90° (la nave `/` manda un raggio che sale verso destra).
 - **Nave dritta → muro**: il raggio torna indietro.
 - Esce sempre dalla griglia. Entrata e uscita sono segnate sul bordo con lo **stesso numero**.
-- Se rientra dal punto di partenza, il numero compare una volta sola con "↩".
+- Se rientra dal punto di partenza, il numero compare una volta sola tra virgolette: «2».
 - Il raggio non fa danno. I relitti affondati continuano a riflettere.
 - **Il percorso non viene mostrato**: si vede solo l'uscita. Le navi nemiche si rivelano a fine partita.
 

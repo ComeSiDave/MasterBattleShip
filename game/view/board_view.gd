@@ -72,7 +72,7 @@ func _draw() -> void:
 	for ray in rays:
 		var text := str(ray.n)
 		if ray["in"] == ray.out:
-			_label(ray["in"], text + "↩", Color("ffd60a"), true)
+			_label(ray["in"], "«%s»" % text, Color("ffd60a"), true)
 		else:
 			_label(ray["in"], text, Color("ffd60a"), true)
 			_label(ray.out, text, Color("ffd60a"), true)
