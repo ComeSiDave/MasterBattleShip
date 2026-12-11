@@ -3,10 +3,13 @@ extends RefCounted
 ## Level 0: random missiles. 1: hunt and target. 2: probability density plus radar deduction.
 
 const Board := preload("res://core/board.gd")
-## Fire a radar when an unscanned line holds this many times the best single cell's score.
-const RADAR_RATIO := 5.0
 const MIRROR_WEIGHT := 1000
+## Fleets sampled per turn once radar data exists, and the weight kept per ray a sample fails to explain.
+const SAMPLES := 120
+const MISMATCH := 0.1
 
+## Fire a radar when an unscanned line holds this many times the best single cell's score.
+var radar_ratio := 5.0
 var level: int
 var rng := RandomNumberGenerator.new()
 var dims: PackedInt32Array
@@ -19,6 +22,8 @@ var open_hits := {}  # hit cells of ships not sunk yet
 var empty := {}  # cells known to hold no ship
 var mirror_guesses := {}  # cell -> number of turned rays pointing at it
 var scanned := {}  # radar lines already fired
+var rays := []  # every radar observation: {start, dir, exit, exit_dir}
+var sunk_ships := []  # {start, step, length}: wrecks still deflect rays
 
 
 func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
@@ -37,7 +42,7 @@ func choose(ammo: Dictionary) -> Dictionary:
 		return {"weapon": "missile", "cell": _target()}
 	if level < 2:
 		return {"weapon": "missile", "cell": _pick(cells.filter(_is_unknown))}
-	var scores := _density()
+	var scores := _density() if rays.is_empty() else _sampled()
 	for cell in mirror_guesses:
 		if _is_unknown(cell):
 			scores[cell] = scores.get(cell, 0) + mirror_guesses[cell] * MIRROR_WEIGHT
@@ -73,10 +78,19 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 			if _in_bounds(n) and not ship.has(n):
 				empty[n] = true
 	fleet.erase(ship.size())
+	var wreck := ship.keys()
+	wreck.sort_custom(func(a, b):
+		for i in a.size():
+			if a[i] != b[i]:
+				return a[i] < b[i]
+		return false)
+	var step: PackedInt32Array = _add(wreck[1], _scale(wreck[0], -1)) if wreck.size() > 1 else steps[0]
+	sunk_ships.append({"start": wreck[0], "step": step, "length": wreck.size()})
 
 
 func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt32Array, exit_dir: PackedInt32Array) -> void:
 	scanned[_line_key(start, dir)] = true
+	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir})
 	if exit_dir == dir and _on_line(start, dir, exit):
 		# ponytail: assumes a straight ray met nothing; a 4-mirror detour back onto the line is ignored.
 		var c := start
@@ -125,12 +139,70 @@ func _density() -> Dictionary:
 	return counts
 
 
-## Best unscanned edge-to-edge line to probe, or {} if no line beats RADAR_RATIO times the best cell.
+## Samples random fleets that fit what is known, replays every observed ray on each one,
+## and weights cells by how well their fleets explain the exits (returned and multi-bounce rays included).
+## ponytail: plain Monte Carlo with soft weights; switch to MCMC if accuracy on big boards falls short.
+func _sampled() -> Dictionary:
+	var scores := {}
+	for s in SAMPLES:
+		var board := Board.new(dims)
+		for w in sunk_ships:
+			board.place_ship(w.start, w.step, w.length)
+		var placed := true
+		for length in fleet:
+			placed = false
+			for attempt in 60:
+				var start: PackedInt32Array = cells[rng.randi_range(0, cells.size() - 1)]
+				var step: PackedInt32Array = steps[rng.randi_range(0, steps.size() - 1)]
+				if _free_run(start, step, length) and board.place_ship(start, step, length):
+					placed = true
+					break
+			if not placed:
+				break
+		if not placed:
+			continue
+		var weight := 1.0
+		for r in rays:
+			var t: Dictionary = board.trace_ray(r.start, r.dir)
+			if t.exit != r.exit or t.exit_dir != r.exit_dir:
+				weight *= MISMATCH
+		for ship in board.ships.slice(sunk_ships.size()):
+			for c in ship.cells:
+				scores[c] = scores.get(c, 0.0) + weight
+	return scores
+
+
+## True if a ship could lie here: no cell known empty or already shot.
+func _free_run(start: PackedInt32Array, step: PackedInt32Array, length: int) -> bool:
+	for k in length:
+		var c := _add(start, _scale(step, k))
+		if not _in_bounds(c) or not _is_unknown(c):
+			return false
+	return true
+
+
+## Plays alone against `board` until its fleet is sunk. Used by tests and the balancing tool.
+static func play_solo(ai, board, radars: int, max_turns := 400) -> Dictionary:
+	var ammo := {"radar": radars}
+	for turn in max_turns:
+		if board.all_sunk():
+			return {"turns": turn, "radars": radars - ammo.radar}
+		var move: Dictionary = ai.choose(ammo)
+		if move.weapon == "radar":
+			ammo.radar -= 1
+			var t: Dictionary = board.trace_ray(move.start, move.dir)
+			ai.observe_ray(move.start, move.dir, t.exit, t.exit_dir)
+		else:
+			ai.observe_missile(move.cell, board.fire_missile(move.cell))
+	return {"turns": max_turns, "radars": radars - ammo.radar}
+
+
+## Best unscanned edge-to-edge line to probe, or {} if no line beats radar_ratio times the best cell.
 func _best_line(scores: Dictionary) -> Dictionary:
 	var best_cell := 0.0
 	for v in scores.values():
 		best_cell = max(best_cell, v)
-	var best_total := RADAR_RATIO * best_cell
+	var best_total := radar_ratio * best_cell
 	var best := {}
 	for axis in dims.size():
 		for start in cells:

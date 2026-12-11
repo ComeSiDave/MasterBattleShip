@@ -41,7 +41,10 @@ jobs:
         run: godot --headless --path game --import
 
       - name: Run tests
-        run: godot --headless --path game -s res://tests/run_tests.gd
+        # GDScript runtime errors do not fail a test by themselves, so the log is checked too.
+        run: |
+          godot --headless --path game -s res://tests/run_tests.gd 2>&1 | tee test.log
+          ! grep -q "SCRIPT ERROR" test.log
 
       - name: Export web build
         run: |

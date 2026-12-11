@@ -59,22 +59,17 @@ func test_deductive_ai_beats_random() -> void:
 			board.place_random_fleet(FLEET, rng)
 			var ai := AI.new(SIZE, FLEET, level)
 			ai.rng.seed = game
-			turns[level] += _play(ai, board, 8)
+			turns[level] += AI.play_solo(ai, board, 8).turns
 	expect(turns[2] < turns[0], "deductive AI needs fewer turns (%d vs %d)" % [turns[2], turns[0]])
 	expect(turns[2] / 5.0 < 60, "deductive AI averages under 60 turns (%.1f)" % (turns[2] / 5.0))
 
 
-## Plays until the fleet is sunk and returns the number of turns used.
-func _play(ai, board, radars: int) -> int:
-	var ammo := {"radar": radars}
-	for turn in 300:
-		if board.all_sunk():
-			return turn
-		var move: Dictionary = ai.choose(ammo)
-		if move.weapon == "radar":
-			ammo.radar -= 1
-			var t: Dictionary = board.trace_ray(move.start, move.dir)
-			ai.observe_ray(move.start, move.dir, t.exit, t.exit_dir)
-		else:
-			ai.observe_missile(move.cell, board.fire_missile(move.cell))
-	return 300
+func test_wrecks_are_remembered_for_ray_replay() -> void:
+	var ai := AI.new(SIZE, FLEET, 2)
+	ai.observe_missile(_cell(3, 4), "hit")
+	ai.observe_missile(_cell(2, 5), "sunk")
+	expect(ai.sunk_ships.size() == 1, "one wreck recorded")
+	var w: Dictionary = ai.sunk_ships[0]
+	var board := Board.new(SIZE)
+	expect(board.place_ship(w.start, w.step, w.length), "the wreck can be rebuilt")
+	expect(board.occupied.has(_cell(3, 4)) and board.occupied.has(_cell(2, 5)), "on the right cells")
