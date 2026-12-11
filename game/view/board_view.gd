@@ -75,6 +75,9 @@ func _draw() -> void:
 		else:
 			draw_circle(c, CELL * 0.1, Color(1, 1, 1, 0.7))
 	for ray in rays:
+		draw_rect(_rect(ray["in"]).grow(-1), Color("16202a"))
+		draw_rect(_rect(ray.out).grow(-1), Color("16202a"))
+	for ray in rays:
 		var color: Color = RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 		_arrow(ray["in"], true, color, ray.n)
 		_arrow(ray.out, false, color, ray.n)
@@ -100,7 +103,6 @@ func _arrow(margin: Vector2i, inward: bool, color: Color, n: int) -> void:
 	var d := Vector2(1, 0) if margin.x < 0 else Vector2(-1, 0) if margin.x >= w else Vector2(0, 1) if margin.y < 0 else Vector2(0, -1)
 	if not inward:
 		d = -d
-	draw_rect(_rect(margin).grow(-1), Color("16202a"))
 	var c := _rect(margin).get_center()
 	var side := Vector2(-d.y, d.x)
 	var tip := c + d * CELL * 0.45
