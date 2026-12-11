@@ -58,7 +58,7 @@ Domanda dell'utente: togliere navi nel 10×10 dà lo stesso effetto che ingrandi
 - **La leva principale è la densità di navi, e l'utente aveva ragione.** Con meno navi nello stesso 10×10 il radar passa da 0,86 a 1,4–2,6 turni per radar.
 - **In una griglia affollata (27%) il radar è inutile:** il raggio sbatte subito contro qualcosa e non dice niente.
 - **Anche la grandezza della griglia conta un po'**, a parità di densità: con il 12% vale 1,42 nel 10×10 e 2,24 nel 12×12.
-- **Leva pratica per la campagna:** la densità regola da sola il peso del radar rispetto ai missili. Pochi navi e sparse rendono il radar forte; flotta fitta rende forti i missili.
+- **Leva pratica per la campagna:** la densità regola da sola il peso del radar rispetto ai missili. Poche navi e sparse rendono il radar forte; flotta fitta rende forti i missili.
 
 ## Implicazioni (da discutere, non decise)
 - **La densità di navi è la manopola principale del bilanciamento radar/missili**, prima ancora delle regole (E0b). Livelli con flotte rade = livelli "da radar".
