@@ -12,9 +12,10 @@ var show_ships := false
 var rays: Array = []  # {"in": Vector2i, "out": Vector2i, "n": int}, positions in the margin
 
 
-func setup(p_board) -> void:
+func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	board = p_board
-	rays.clear()
+	rays = p_rays
+	show_ships = p_show_ships
 	custom_minimum_size = Vector2(board.dims[0] + 2, board.dims[1] + 2) * CELL
 	queue_redraw()
 
