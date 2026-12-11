@@ -241,7 +241,7 @@ func _refresh() -> void:
 	target_view.setup(opp.board, me.rays, phase == Phase.OVER)
 	own_view.setup(me.board, opp.rays, true)
 	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % opp.name
-	own_title.text = "Flotta di %s" % me.name
+	own_title.text = "La tua flotta" if me.name == "Tu" else "Flotta di %s" % me.name
 	ammo_label.text = "  Missili: %d · Radar: %d" % [me.ammo.missile, me.ammo.radar]
 	target_view.queue_redraw()
 	own_view.queue_redraw()
