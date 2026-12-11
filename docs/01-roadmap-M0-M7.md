@@ -124,6 +124,8 @@ Ogni fase si chiude con **una build giocabile nel browser**.
 - **Fatto quando:** due persone giocano sullo stesso telefono e l'IA "difficile" batte un principiante.
 
 ### M3 — Campagna single player
+> **Aggiornamento 2026-12-11:** M3 parte con **5 livelli**, non 20–30, e **solo dopo** che la fase "Anima del gioco" ha scelto identità e cicli di gioco (duello tattico con elementi roguelite e flotta da far crescere: in discussione). Il resto di questa sezione è la versione precedente.
+
 - **Obiettivo:** la progressione a livelli che chiedi.
 - **Contenuto:**
   - livelli definiti in un file di dati. Ogni livello ha: dimensioni griglia, flotta, **budget di missili e radar**, livello IA, regole speciali;
@@ -169,6 +171,8 @@ Ogni fase si chiude con **una build giocabile nel browser**.
 - **Rischio:** il più alto del progetto. Si prototipa su carta o con un mockup **già durante M3–M4**.
 
 ### M7 — Mobile e lancio
+> **Aggiornamento 2026-12-11:** rimandata, non ha senso ora. Si riprende quando il gioco ha un'anima e dei contenuti.
+
 - **Obiettivo:** prodotto pubblicato.
 - **Contenuto:**
   - rifinitura dei controlli touch (testati comunque dalla M1 nel browser del telefono);
@@ -195,11 +199,12 @@ Ogni fase si chiude con **una build giocabile nel browser**.
 | M0 | — | — | infrastruttura |
 | M1 | 2D | vs IA | missile + radar riflesso |
 | M2 | 2D | vs IA, hot-seat | munizioni, IA a livelli |
-| M3 | 2D | campagna | 20–30 livelli |
+| — | — | — | **Anima del gioco** (identità e cicli, prima di M3) |
+| M3 | 2D | campagna | 5 livelli |
 | M4 | 3D | campagna + vs IA | vista 3D |
 | M5 | 2D/3D | **online** | server autoritativo |
 | M6 | 4D | campagna (+ online) | tempo |
-| M7 | tutte | tutte | store |
+| M7 | tutte | tutte | store (rimandata) |
 | M8 | tutte | tutte | flotta custom, navi speciali, trappole |
 
 ---
