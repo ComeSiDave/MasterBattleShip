@@ -46,18 +46,23 @@ func place_ship(start: PackedInt32Array, step: PackedInt32Array, length: int) ->
 	return true
 
 
+func clear() -> void:
+	ships.clear()
+	occupied.clear()
+
+
 ## Places the whole fleet at random (orthogonal or diagonal), retrying until it fits.
 func place_random_fleet(lengths: Array, rng: RandomNumberGenerator) -> void:
 	while true:
-		ships.clear()
-		occupied.clear()
+		clear()
 		var placed := 0
 		for length in lengths:
 			for attempt in 500:
 				var start := PackedInt32Array()
 				for size in dims:
 					start.append(rng.randi_range(0, size - 1))
-				if place_ship(start, _random_step(rng), length):
+				var steps := directions(dims.size())
+				if place_ship(start, steps[rng.randi_range(0, steps.size() - 1)], length):
 					placed += 1
 					break
 		if placed == lengths.size():
@@ -107,28 +112,54 @@ func _offset(cell: PackedInt32Array, step: PackedInt32Array, k: int) -> PackedIn
 
 ## True if `cell` or any cell around it (all axes, diagonals included) is occupied.
 func _touches(cell: PackedInt32Array) -> bool:
-	var offsets := [PackedInt32Array()]
-	for i in dims.size():
-		var grown := []
-		for o in offsets:
-			for delta in [-1, 0, 1]:
-				var n: PackedInt32Array = o.duplicate()
-				n.append(delta)
-				grown.append(n)
-		offsets = grown
-	for o in offsets:
+	if occupied.has(cell):
+		return true
+	for o in neighbour_offsets(dims.size()):
 		if occupied.has(_offset(cell, o, 1)):
 			return true
 	return false
 
 
-func _random_step(rng: RandomNumberGenerator) -> PackedInt32Array:
-	var step := PackedInt32Array()
-	step.resize(dims.size())
-	step.fill(0)
-	var a := rng.randi_range(0, dims.size() - 1)
-	step[a] = 1
-	if dims.size() > 1 and rng.randf() < 0.5:
-		var b := (a + rng.randi_range(1, dims.size() - 1)) % dims.size()
-		step[b] = 1 if rng.randf() < 0.5 else -1
-	return step
+## Offsets to every neighbouring cell in n dimensions (3^n - 1 of them, diagonals included).
+static func neighbour_offsets(n: int) -> Array:
+	var offsets := [PackedInt32Array()]
+	for i in n:
+		var grown := []
+		for o in offsets:
+			for delta in [-1, 0, 1]:
+				var next: PackedInt32Array = o.duplicate()
+				next.append(delta)
+				grown.append(next)
+		offsets = grown
+	return offsets.filter(func(o): return Array(o).any(func(v): return v != 0))
+
+
+## Ship directions in n dimensions: one axis (straight) or two axes (diagonal), one sign per line.
+static func directions(n: int) -> Array:
+	var out := []
+	for a in n:
+		var straight := PackedInt32Array()
+		straight.resize(n)
+		straight.fill(0)
+		straight[a] = 1
+		out.append(straight)
+		for b in range(a + 1, n):
+			for s in [1, -1]:
+				var diagonal := straight.duplicate()
+				diagonal[b] = s
+				out.append(diagonal)
+	return out
+
+
+static func all_cells(p_dims: PackedInt32Array) -> Array:
+	var cells := [PackedInt32Array()]
+	for size in p_dims:
+		var grown := []
+		for c in cells:
+			for v in size:
+				var next: PackedInt32Array = c.duplicate()
+				next.append(v)
+				grown.append(next)
+		cells = grown
+	return cells
+
