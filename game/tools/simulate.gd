@@ -9,11 +9,16 @@ const Board := preload("res://core/board.gd")
 
 const GAMES := 20
 const RADARS := 8
-const RATIOS := [3.0, 5.0, 8.0]
+const RATIOS := [3.0, 5.0]
+# E0: grid size and dimensions. E0b: fewer ships on the same grid vs the same fleet on a bigger grid.
 const SETUPS := [
-	{"name": "classica 10x10", "size": [10, 10], "fleet": [5, 4, 3, 3, 2]},
-	{"name": "12x12, 7 navi", "size": [12, 12], "fleet": [5, 4, 4, 3, 3, 2, 2]},
+	{"name": "classica 10x10 (17%)", "size": [10, 10], "fleet": [5, 4, 3, 3, 2]},
+	{"name": "12x12, 7 navi (16%)", "size": [12, 12], "fleet": [5, 4, 4, 3, 3, 2, 2]},
 	{"name": "3D 6x6x6", "size": [6, 6, 6], "fleet": [4, 3, 3, 2]},
+	{"name": "10x10, 3 navi (12%)", "size": [10, 10], "fleet": [5, 4, 3]},
+	{"name": "10x10, 3 navi piccole (9%)", "size": [10, 10], "fleet": [4, 3, 2]},
+	{"name": "12x12, 5 navi (12%)", "size": [12, 12], "fleet": [5, 4, 3, 3, 2]},
+	{"name": "8x8, 5 navi (27%)", "size": [8, 8], "fleet": [5, 4, 3, 3, 2]},
 ]
 
 
