@@ -6,10 +6,19 @@ signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
 
 const CELL := 36
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const SEA := preload("res://assets/sea.svg")
+const BOW := preload("res://assets/ship_bow.svg")
+const MID := preload("res://assets/ship_mid.svg")
+const STERN := preload("res://assets/ship_stern.svg")
+const RAY_COLORS := [Color("ffd60a"), Color("4cc9f0"), Color("f72585"), Color("80ed99"), Color("ff9f1c"), Color("b388ff"), Color("ff595e"), Color("2ec4b6")]
 
 var board
 var show_ships := false
 var rays: Array = []  # {"in": Vector2i, "out": Vector2i, "n": int}, positions in the margin
+
+
+func _init() -> void:
+	texture_repeat = TEXTURE_REPEAT_ENABLED
 
 
 func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
@@ -50,33 +59,55 @@ func _draw() -> void:
 	for y in h:
 		_label(Vector2i(-1, y), str(y + 1), Color(1, 1, 1, 0.5))
 		_label(Vector2i(w, y), str(y + 1), Color(1, 1, 1, 0.5))
-	for x in w:
-		for y in h:
-			var r := _rect(Vector2i(x, y))
-			draw_rect(r, Color("1d4e89"))
-			draw_rect(r, Color("2f6fb3"), false)
+	var sea := Rect2(Vector2.ONE * CELL, Vector2(w, h) * CELL)
+	draw_texture_rect(SEA, sea, true)
+	for x in w + 1:
+		draw_line(sea.position + Vector2(x * CELL, 0), sea.position + Vector2(x * CELL, sea.size.y), Color(1, 1, 1, 0.12))
+	for y in h + 1:
+		draw_line(sea.position + Vector2(0, y * CELL), sea.position + Vector2(sea.size.x, y * CELL), Color(1, 1, 1, 0.12))
 	if show_ships:
 		for ship in board.ships:
-			for cell in ship.cells:
-				var r := _rect(Vector2i(cell[0], cell[1])).grow(-4)
-				draw_rect(r, Color("8a96a3"))
-				if ship.mirror == -1:  # "/"
-					draw_line(r.position + Vector2(0, r.size.y), r.position + Vector2(r.size.x, 0), Color.WHITE, 2)
-				elif ship.mirror == 1:  # "\"
-					draw_line(r.position, r.end, Color.WHITE, 2)
+			_draw_ship(ship)
 	for cell in board.shots:
 		var c := _rect(Vector2i(cell[0], cell[1])).get_center()
 		if board.shots[cell] == "hit":
-			draw_circle(c, CELL * 0.3, Color("e5484d"))
+			draw_circle(c, CELL * 0.22, Color("e5484d"))
 		else:
-			draw_circle(c, CELL * 0.12, Color(1, 1, 1, 0.7))
+			draw_circle(c, CELL * 0.1, Color(1, 1, 1, 0.7))
 	for ray in rays:
-		var text := str(ray.n)
-		if ray["in"] == ray.out:
-			_label(ray["in"], "«%s»" % text, Color("ffd60a"), true)
-		else:
-			_label(ray["in"], text, Color("ffd60a"), true)
-			_label(ray.out, text, Color("ffd60a"), true)
+		var color: Color = RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
+		_arrow(ray["in"], true, color, ray.n)
+		_arrow(ray.out, false, color, ray.n)
+
+
+## Hull pieces (stern, middle, bow) rotated along the ship; diagonal pieces stretch to touch.
+func _draw_ship(ship) -> void:
+	var n: int = ship.cells.size()
+	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2.RIGHT
+	for i in n:
+		var texture: Texture2D = STERN if i == 0 else (BOW if i == n - 1 else MID)
+		var center := _rect(Vector2i(ship.cells[i][0], ship.cells[i][1])).get_center()
+		draw_set_transform(center, step.angle(), Vector2(step.length(), 1))
+		draw_texture_rect(texture, Rect2(-Vector2.ONE * CELL / 2, Vector2.ONE * CELL), false)
+	draw_set_transform(Vector2.ZERO)
+
+
+## Radar marker on the edge: arrow into the board at the entry, out of it at the exit.
+## A ray that came back gets both arrows on the same cell.
+func _arrow(margin: Vector2i, inward: bool, color: Color, n: int) -> void:
+	var w: int = board.dims[0]
+	var h: int = board.dims[1]
+	var d := Vector2(1, 0) if margin.x < 0 else Vector2(-1, 0) if margin.x >= w else Vector2(0, 1) if margin.y < 0 else Vector2(0, -1)
+	if not inward:
+		d = -d
+	draw_rect(_rect(margin).grow(-1), Color("16202a"))
+	var c := _rect(margin).get_center()
+	var side := Vector2(-d.y, d.x)
+	var tip := c + d * CELL * 0.45
+	draw_line(c - d * CELL * 0.45, tip, color, 3)
+	draw_colored_polygon(PackedVector2Array([tip, tip - d * 10 + side * 7, tip - d * 10 - side * 7]), color)
+	var font := ThemeDB.fallback_font
+	draw_string(font, c + side * 9 + Vector2(-4, 5), str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
 
 
 func _rect(cell: Vector2i) -> Rect2:
