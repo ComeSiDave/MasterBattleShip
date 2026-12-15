@@ -1,7 +1,8 @@
 extends Control
 ## M2 match: against the AI or two players on one device. Tap a cell: missile. Tap the edge: radar.
+## The rules live in core/match.gd: this script only shows the match and turns taps into commands.
 
-const Board := preload("res://core/board.gd")
+const Match := preload("res://core/match.gd")
 const AI := preload("res://core/ai.gd")
 const BoardView := preload("res://view/board_view.gd")
 const RULES := preload("res://data/default_rules.tres")
@@ -10,9 +11,8 @@ const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale \\", "diagona
 
 enum Phase { PLACE, PLAY, OVER }
 
-var rng := RandomNumberGenerator.new()
-var sides: Array = []  # {name, board, ammo, rays, ai}; rays are the ones this side fired
-var turn := 0
+var m: Match
+var players: Array = []  # {name, ai}: who plays side 0 and side 1
 var placing := 0
 var phase := Phase.PLACE
 var orientation := 0
@@ -32,7 +32,6 @@ var overlay := Button.new()
 
 
 func _ready() -> void:
-	rng.randomize()
 	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -56,8 +55,8 @@ func _ready() -> void:
 	root.add_child(place_bar)
 	rotate_button.pressed.connect(func(): orientation = (orientation + 1) % ORIENTATIONS.size(); _refresh())
 	place_bar.add_child(rotate_button)
-	_button(place_bar, "Casuale", func(): _placer().board.place_random_fleet(Array(RULES.fleet), rng); _refresh())
-	_button(place_bar, "Svuota", func(): _placer().board.clear(); _refresh())
+	_button(place_bar, "Casuale", func(): m.place_random(placing); _refresh())
+	_button(place_bar, "Svuota", func(): m.clear_fleet(placing); _refresh())
 	ready_button.text = "Pronto"
 	ready_button.pressed.connect(_on_ready)
 	place_bar.add_child(ready_button)
@@ -67,8 +66,8 @@ func _ready() -> void:
 	target_box = _titled(boards, target_title, target_view)
 	_titled(boards, own_title, own_view)
 
-	target_view.cell_pressed.connect(func(cell): _human_move(func(me, opp): return _fire_missile(me, opp, cell), cell))
-	target_view.edge_pressed.connect(func(start, dir): _human_move(func(me, opp): return _fire_radar(me, opp, start, dir)))
+	target_view.cell_pressed.connect(func(cell): _human_move(_fire_missile.bind(cell)))
+	target_view.edge_pressed.connect(func(start, dir): _human_move(_fire_radar.bind(start, dir)))
 	own_view.cell_pressed.connect(_on_place)
 
 	var style := StyleBoxFlat.new()
@@ -86,21 +85,11 @@ func _ready() -> void:
 
 
 func _new_game(vs_ai: bool) -> void:
-	sides.clear()
-	for i in 2:
-		sides.append({
-			"name": "Giocatore %d" % (i + 1),
-			"board": Board.new(RULES.size),
-			"ammo": {"missile": RULES.missiles, "radar": RULES.radars},
-			"rays": [],
-			"ai": null,
-		})
+	m = Match.new(RULES, randi())
+	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
 	if vs_ai:
-		sides[0].name = "Tu"
-		sides[1].name = "IA"
-		sides[1].ai = AI.new(RULES.size, Array(RULES.fleet), ai_level.selected)
-		sides[1].board.place_random_fleet(Array(RULES.fleet), rng)
-	turn = 0
+		players = [{"name": "Tu", "ai": null}, {"name": "IA", "ai": AI.new(RULES.size, Array(RULES.fleet), ai_level.selected)}]
+		m.place_random(1)
 	placing = 0
 	phase = Phase.PLACE
 	status.text = ""
@@ -110,29 +99,23 @@ func _new_game(vs_ai: bool) -> void:
 
 # --- Placement ---
 
-func _placer() -> Dictionary:
-	return sides[placing]
-
-
 func _on_place(cell: PackedInt32Array) -> void:
-	var board = _placer().board
-	if phase != Phase.PLACE or board.ships.size() == RULES.fleet.size():
+	if phase != Phase.PLACE or m.fleet_ready(placing):
 		return
-	var length: int = RULES.fleet[board.ships.size()]
-	if not board.place_ship(cell, PackedInt32Array(ORIENTATIONS[orientation]), length):
+	if not m.place_ship(placing, cell, PackedInt32Array(ORIENTATIONS[orientation])):
 		status.text = "Non c'entra o tocca un'altra nave."
 		return
 	_refresh()
 
 
 func _on_ready() -> void:
-	if placing == 0 and sides[1].ai == null:
+	if placing == 0 and players[1].ai == null:
 		placing = 1
-		_pass_to(sides[1], "posiziona la tua flotta.")
+		_pass_to(players[1], "posiziona la tua flotta.")
 		return
 	phase = Phase.PLAY
-	if sides[1].ai == null:
-		_pass_to(sides[0], "inizia la partita.")
+	if players[1].ai == null:
+		_pass_to(players[0], "inizia la partita.")
 	else:
 		status.text = "Tocca a te."
 		_refresh()
@@ -140,62 +123,60 @@ func _on_ready() -> void:
 
 # --- Turns ---
 
-func _human_move(action: Callable, cell = null) -> void:
-	var me: Dictionary = sides[turn]
-	var opp: Dictionary = sides[1 - turn]
-	if phase != Phase.PLAY or me.ai != null:
+func _human_move(action: Callable) -> void:
+	if phase != Phase.PLAY or players[m.turn].ai != null:
 		return
-	if cell != null and opp.board.shots.has(cell):
-		return
-	var message: String = action.call(me, opp)
+	var message: String = action.call()
 	if message != "":
 		_after_move(message)
 
 
-func _fire_missile(me: Dictionary, opp: Dictionary, cell: PackedInt32Array) -> String:
-	me.ammo.missile -= 1
-	var result: String = opp.board.fire_missile(cell)
-	if me.ai:
-		me.ai.observe_missile(cell, result)
-	var text: String = {"miss": "acqua", "hit": "colpito", "sunk": "colpito e affondato"}[result]
-	return "%s: missile su %s, %s." % [me.name, _name(cell), text]
+## Each fire helper applies one command for the side whose turn it is, tells that side's AI what
+## it saw, and returns the line for the status bar ("" if the match refused the move).
+func _fire_missile(cell: PackedInt32Array) -> String:
+	var side := m.turn
+	var e := m.fire_missile(cell)
+	if e.is_empty():
+		return ""
+	if players[side].ai:
+		players[side].ai.observe_missile(cell, e.result)
+	var text: String = {"miss": "acqua", "hit": "colpito", "sunk": "colpito e affondato"}[e.result]
+	return "%s: missile su %s, %s." % [players[side].name, _name(cell), text]
 
 
-func _fire_radar(me: Dictionary, opp: Dictionary, start: PackedInt32Array, dir: PackedInt32Array) -> String:
-	if me.ammo.radar == 0:
+func _fire_radar(start: PackedInt32Array, dir: PackedInt32Array) -> String:
+	var side := m.turn
+	if m.sides[side].ammo.radar == 0:
 		status.text = "Radar esauriti: usa i missili."
 		return ""
-	me.ammo.radar -= 1
-	var t: Dictionary = opp.board.trace_ray(start, dir)
-	if me.ai:
-		me.ai.observe_ray(start, dir, t.exit, t.exit_dir)
-	var entry := _v(start) - _v(dir)
-	var exit := _v(t.exit) + _v(t.exit_dir)
-	me.rays.append({"in": entry, "out": exit, "n": me.rays.size() + 1})
-	var where := "è tornato indietro" if entry == exit else "è uscito da " + _edge_name(exit)
-	return "%s: radar %d da %s, %s." % [me.name, me.rays.size(), _edge_name(entry), where]
+	var e := m.fire_radar(start, dir)
+	if e.is_empty():
+		return ""
+	if players[side].ai:
+		players[side].ai.observe_ray(start, dir, e.exit, e.exit_dir)
+	var mark := _mark(e, e.n)
+	var where := "è tornato indietro" if mark["in"] == mark.out else "è uscito da " + _edge_name(mark.out)
+	return "%s: radar %d da %s, %s." % [players[side].name, e.n, _edge_name(mark["in"]), where]
 
 
 func _after_move(message: String) -> void:
-	var me: Dictionary = sides[turn]
-	var opp: Dictionary = sides[1 - turn]
-	if opp.board.all_sunk():
-		_finish("%s %s vince!" % [message, me.name])
+	if m.is_over():
+		var won: String = players[m.winner].name
+		if m.sides[1 - m.winner].board.all_sunk():
+			_finish("%s %s vince!" % [message, won])
+		else:
+			_finish("%s %s ha finito i missili: vince %s." % [message, players[1 - m.winner].name, won])
 		return
-	if me.ammo.missile == 0:
-		_finish("%s %s ha finito i missili: vince %s." % [message, me.name, opp.name])
-		return
-	turn = 1 - turn
-	var next: Dictionary = sides[turn]
+	var next: Dictionary = players[m.turn]
 	if next.ai:
-		var move: Dictionary = next.ai.choose(next.ammo)
+		var move: Dictionary = next.ai.choose(m.sides[m.turn].ammo)
 		var reply := ""
 		if move.weapon == "radar":
-			reply = _fire_radar(next, me, move.start, move.dir)
+			reply = _fire_radar(move.start, move.dir)
 		else:
-			reply = _fire_missile(next, me, move.cell)
+			reply = _fire_missile(move.cell)
 		_after_move(message + "  " + reply)
-	elif sides[1].ai == null:
+	elif players[1].ai == null:
 		_pass_to(next, "tocca a te.", message)
 	else:
 		status.text = message
@@ -205,6 +186,7 @@ func _after_move(message: String) -> void:
 func _finish(message: String) -> void:
 	phase = Phase.OVER
 	status.text = message
+	print("Match saved: ", ProjectSettings.globalize_path(m.save()))
 	_refresh()
 
 
@@ -218,7 +200,7 @@ func _pass_to(side: Dictionary, what: String, before := "") -> void:
 
 ## The side whose screen we are showing: always the human against the AI.
 func _viewer() -> int:
-	return turn if sides[1].ai == null else 0
+	return m.turn if players[1].ai == null else 0
 
 
 func _refresh() -> void:
@@ -226,9 +208,9 @@ func _refresh() -> void:
 	place_bar.visible = placing_phase
 	target_box.visible = not placing_phase
 	if placing_phase:
-		var board = _placer().board
+		var board = m.sides[placing].board
 		own_view.setup(board, [], true)
-		own_title.text = "%s: posiziona la flotta" % _placer().name
+		own_title.text = "%s: posiziona la flotta" % players[placing].name
 		var placed: int = board.ships.size()
 		rotate_button.text = "Direzione: " + ORIENTATION_NAMES[orientation]
 		ready_button.disabled = placed < RULES.fleet.size()
@@ -236,15 +218,27 @@ func _refresh() -> void:
 		status.text = "Nave da %d caselle: tocca la cella di partenza." % RULES.fleet[placed] if placed < RULES.fleet.size() else "Flotta pronta: premi Pronto."
 		own_view.queue_redraw()
 		return
-	var me: Dictionary = sides[_viewer()]
-	var opp: Dictionary = sides[1 - _viewer()]
-	target_view.setup(opp.board, me.rays, phase == Phase.OVER)
-	own_view.setup(me.board, opp.rays, true)
-	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % opp.name
-	own_title.text = "La tua flotta" if me.name == "Tu" else "Flotta di %s" % me.name
+	var v := _viewer()
+	var me: Dictionary = m.sides[v]
+	target_view.setup(m.sides[1 - v].board, _marks(v), phase == Phase.OVER)
+	own_view.setup(me.board, _marks(1 - v), true)
+	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % players[1 - v].name
+	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
 	ammo_label.text = "  Missili: %d · Radar: %d" % [me.ammo.missile, me.ammo.radar]
 	target_view.queue_redraw()
 	own_view.queue_redraw()
+
+
+## Edge markers for the rays `side` fired: the margin cell where each one entered and left.
+func _marks(side: int) -> Array:
+	var out := []
+	for i in m.sides[side].rays.size():
+		out.append(_mark(m.sides[side].rays[i], i + 1))
+	return out
+
+
+func _mark(ray: Dictionary, n: int) -> Dictionary:
+	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n}
 
 
 func _row(parent: Control) -> HBoxContainer:
