@@ -9,6 +9,10 @@ const RULES := preload("res://data/default_rules.tres")
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
 const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale \\", "diagonale /"]
 
+const LANDSCAPE := Vector2i(1152, 648)
+const PORTRAIT := Vector2i(440, 790)  # one full board across; the height left over goes to the own board
+const PORTRAIT_USED := 640  # height of everything but the own board, in portrait
+
 enum Phase { PLACE, PLAY, OVER }
 
 var m: Match
@@ -24,7 +28,8 @@ var target_title := Label.new()
 var own_title := Label.new()
 var status := Label.new()
 var ammo_label := Label.new()
-var place_bar := HBoxContainer.new()
+var boards := BoxContainer.new()
+var place_bar: Control
 var rotate_button := Button.new()
 var ready_button := Button.new()
 var ai_level := OptionButton.new()
@@ -48,11 +53,10 @@ func _ready() -> void:
 
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status.custom_minimum_size.x = 900
-	_row(root).add_child(status)
+	status.custom_minimum_size.y = 52  # two lines, so the boards do not jump
+	root.add_child(status)
 
-	place_bar.alignment = BoxContainer.ALIGNMENT_CENTER
-	root.add_child(place_bar)
+	place_bar = _row(root)
 	rotate_button.pressed.connect(func(): orientation = (orientation + 1) % ORIENTATIONS.size(); _refresh())
 	place_bar.add_child(rotate_button)
 	_button(place_bar, "Casuale", func(): m.place_random(placing); _refresh())
@@ -61,8 +65,8 @@ func _ready() -> void:
 	ready_button.pressed.connect(_on_ready)
 	place_bar.add_child(ready_button)
 
-	var boards := _row(root)
-	boards.add_theme_constant_override("separation", 40)
+	boards.alignment = BoxContainer.ALIGNMENT_CENTER
+	root.add_child(boards)
 	target_box = _titled(boards, target_title, target_view)
 	_titled(boards, own_title, own_view)
 
@@ -82,6 +86,8 @@ func _ready() -> void:
 	add_child(overlay)
 
 	_new_game(true)
+	get_window().size_changed.connect(_layout)
+	_layout()
 
 
 func _new_game(vs_ai: bool) -> void:
@@ -198,6 +204,23 @@ func _pass_to(side: Dictionary, what: String, before := "") -> void:
 
 # --- View ---
 
+## Portrait screens stack the boards, landscape ones put them side by side.
+func _layout() -> void:
+	var window := get_window()
+	var portrait := window.size.y > window.size.x
+	window.content_scale_size = PORTRAIT if portrait else LANDSCAPE
+	boards.vertical = portrait
+	boards.add_theme_constant_override("separation", 4 if portrait else 40)
+	_refresh()
+
+
+## The own board shrinks only while playing in portrait: there it is just for watching.
+func _own_cell_size() -> int:
+	if not boards.vertical or phase == Phase.PLACE:
+		return BoardView.CELL
+	return clampi(int(get_viewport_rect().size.y - PORTRAIT_USED) / 12, 11, 24)
+
+
 ## The side whose screen we are showing: always the human against the AI.
 func _viewer() -> int:
 	return m.turn if players[1].ai == null else 0
@@ -206,6 +229,7 @@ func _viewer() -> int:
 func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
+	own_view.cell_size = _own_cell_size()
 	target_box.visible = not placing_phase
 	if placing_phase:
 		var board = m.sides[placing].board
@@ -241,9 +265,9 @@ func _mark(ray: Dictionary, n: int) -> Dictionary:
 	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n}
 
 
-func _row(parent: Control) -> HBoxContainer:
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
+func _row(parent: Control) -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.alignment = FlowContainer.ALIGNMENT_CENTER
 	parent.add_child(row)
 	return row
 
@@ -259,6 +283,8 @@ func _titled(parent: Control, label: Label, view: Control) -> Control:
 	var box := VBoxContainer.new()
 	label.custom_minimum_size.x = 12 * BoardView.CELL
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	view.size_flags_horizontal = SIZE_SHRINK_CENTER
 	box.add_child(label)
 	box.add_child(view)
 	parent.add_child(box)

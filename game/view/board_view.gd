@@ -4,7 +4,7 @@ extends Control
 signal cell_pressed(cell: PackedInt32Array)
 signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
 
-const CELL := 36
+const CELL := 36  # full size; line widths and fonts are drawn for this size
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const SEA := preload("res://assets/sea.svg")
 const BOW := preload("res://assets/ship_bow.svg")
@@ -13,6 +13,7 @@ const STERN := preload("res://assets/ship_stern.svg")
 const RAY_COLORS := [Color("ffd60a"), Color("4cc9f0"), Color("f72585"), Color("80ed99"), Color("ff9f1c"), Color("b388ff"), Color("ff595e"), Color("2ec4b6")]
 
 var board
+var cell_size := CELL
 var show_ships := false
 var rays: Array = []  # {"in": Vector2i, "out": Vector2i, "n": int}, positions in the margin
 
@@ -25,14 +26,14 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	board = p_board
 	rays = p_rays
 	show_ships = p_show_ships
-	custom_minimum_size = Vector2(board.dims[0] + 2, board.dims[1] + 2) * CELL
+	custom_minimum_size = Vector2(board.dims[0] + 2, board.dims[1] + 2) * cell_size
 	queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		return
-	var p := Vector2i((event.position / CELL).floor()) - Vector2i.ONE
+	var p := Vector2i((event.position / cell_size).floor()) - Vector2i.ONE
 	var w: int = board.dims[0]
 	var h: int = board.dims[1]
 	var in_x := p.x >= 0 and p.x < w
@@ -59,21 +60,21 @@ func _draw() -> void:
 	for y in h:
 		_label(Vector2i(-1, y), str(y + 1), Color(1, 1, 1, 0.5))
 		_label(Vector2i(w, y), str(y + 1), Color(1, 1, 1, 0.5))
-	var sea := Rect2(Vector2.ONE * CELL, Vector2(w, h) * CELL)
+	var sea := Rect2(Vector2.ONE * cell_size, Vector2(w, h) * cell_size)
 	draw_texture_rect(SEA, sea, true)
 	for x in w + 1:
-		draw_line(sea.position + Vector2(x * CELL, 0), sea.position + Vector2(x * CELL, sea.size.y), Color(1, 1, 1, 0.12))
+		draw_line(sea.position + Vector2(x * cell_size, 0), sea.position + Vector2(x * cell_size, sea.size.y), Color(1, 1, 1, 0.12))
 	for y in h + 1:
-		draw_line(sea.position + Vector2(0, y * CELL), sea.position + Vector2(sea.size.x, y * CELL), Color(1, 1, 1, 0.12))
+		draw_line(sea.position + Vector2(0, y * cell_size), sea.position + Vector2(sea.size.x, y * cell_size), Color(1, 1, 1, 0.12))
 	if show_ships:
 		for ship in board.ships:
 			_draw_ship(ship)
 	for cell in board.shots:
 		var c := _rect(Vector2i(cell[0], cell[1])).get_center()
 		if board.shots[cell] == "hit":
-			draw_circle(c, CELL * 0.22, Color("e5484d"))
+			draw_circle(c, cell_size * 0.22, Color("e5484d"))
 		else:
-			draw_circle(c, CELL * 0.1, Color(1, 1, 1, 0.7))
+			draw_circle(c, cell_size * 0.1, Color(1, 1, 1, 0.7))
 	for ray in rays:
 		draw_rect(_rect(ray["in"]).grow(-1), Color("16202a"))
 		draw_rect(_rect(ray.out).grow(-1), Color("16202a"))
@@ -91,7 +92,7 @@ func _draw_ship(ship) -> void:
 		var texture: Texture2D = STERN if i == 0 else (BOW if i == n - 1 else MID)
 		var center := _rect(Vector2i(ship.cells[i][0], ship.cells[i][1])).get_center()
 		draw_set_transform(center, step.angle(), Vector2(step.length(), 1))
-		draw_texture_rect(texture, Rect2(-Vector2.ONE * CELL / 2, Vector2.ONE * CELL), false)
+		draw_texture_rect(texture, Rect2(-Vector2.ONE * cell_size / 2, Vector2.ONE * cell_size), false)
 	draw_set_transform(Vector2.ZERO)
 
 
@@ -105,15 +106,16 @@ func _arrow(margin: Vector2i, inward: bool, color: Color, n: int) -> void:
 		d = -d
 	var c := _rect(margin).get_center()
 	var side := Vector2(-d.y, d.x)
-	var tip := c + d * CELL * 0.45
-	draw_line(c - d * CELL * 0.45, tip, color, 3)
-	draw_colored_polygon(PackedVector2Array([tip, tip - d * 10 + side * 7, tip - d * 10 - side * 7]), color)
+	var k := float(cell_size) / CELL
+	var tip := c + d * cell_size * 0.45
+	draw_line(c - d * cell_size * 0.45, tip, color, 3 * k)
+	draw_colored_polygon(PackedVector2Array([tip, tip - (d * 10 - side * 7) * k, tip - (d * 10 + side * 7) * k]), color)
 	var font := ThemeDB.fallback_font
-	draw_string(font, c + side * 9 + Vector2(-4, 5), str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, 13, color)
+	draw_string(font, c + (side * 9 + Vector2(-4, 5)) * k, str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, int(13 * k)), color)
 
 
 func _rect(cell: Vector2i) -> Rect2:
-	return Rect2(Vector2(cell + Vector2i.ONE) * CELL, Vector2.ONE * CELL)
+	return Rect2(Vector2(cell + Vector2i.ONE) * cell_size, Vector2.ONE * cell_size)
 
 
 func _label(cell: Vector2i, text: String, color: Color, boxed := false) -> void:
@@ -121,6 +123,6 @@ func _label(cell: Vector2i, text: String, color: Color, boxed := false) -> void:
 	if boxed:
 		draw_rect(r.grow(-2), Color(0, 0, 0, 0.6))
 	var font := ThemeDB.fallback_font
-	var size := 16
+	var size := maxi(8, 16 * cell_size / CELL)
 	var pos := Vector2(r.position.x, r.get_center().y + font.get_ascent(size) * 0.35)
-	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, CELL, size, color)
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, cell_size, size, color)
