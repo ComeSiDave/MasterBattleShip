@@ -1,10 +1,9 @@
 shader_type canvas_item;
-// Engraved cloud sheet, transparent where `tear` says a missile or a falling ship went through.
+// The cloud deck (cloud_deck.gd), transparent where `tear` says a missile or a falling ship went through.
 
-uniform sampler2D sheet : filter_linear_mipmap, repeat_disable;
+uniform sampler2D sheet : filter_linear, repeat_disable;
 uniform sampler2D tear : filter_linear, repeat_disable, hint_default_white;  // distance from a hole, in cells
-uniform vec2 piece = vec2(0.7);  // part of the sheet this board shows
-uniform vec2 offset = vec2(0.0);
+uniform float salt = 0.0;  // so every board tears differently
 uniform vec2 cells = vec2(10.0);
 
 float hash(vec2 p) {
@@ -19,10 +18,10 @@ float noise(vec2 p) {
 
 void fragment() {
 	vec2 p = UV * cells;
-	float ragged = noise(p * 4.0 + offset * 50.0) * 0.13 + noise(p * 11.0) * 0.05;
+	float ragged = noise(p * 4.0 + salt) * 0.13 + noise(p * 11.0) * 0.05;
 	float d = texture(tear, UV).r + ragged;
 	float soft = fwidth(p.x) * 0.8;
-	vec3 color = texture(sheet, offset + UV * piece).rgb;
+	vec3 color = texture(sheet, UV).rgb;
 	color = mix(color, vec3(0.95, 0.98, 0.93), 1.0 - smoothstep(0.43, 0.53, d));  // torn, puffed up lip
 	color = mix(color, vec3(0.05, 0.17, 0.20), 1.0 - smoothstep(0.40, 0.40 + soft, d));  // inked edge
 	float cloud = smoothstep(0.37 - soft, 0.37, d);

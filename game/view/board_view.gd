@@ -8,14 +8,14 @@ const CELL := 36  # full size; line widths and fonts are drawn for this size
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const INK := Color("0e2c34")
 const CREAM := Color("f6ead0")
-const SKY := preload("res://assets/sky.png")
-const SKY_CELLS := 14.0  # the sky sheet covers this many full-size cells; each board shows its own piece
+const CloudDeck := preload("res://view/cloud_deck.gd")
 const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
 const FRAME := preload("res://view/frame.gdshader")
 const FONT := preload("res://assets/STIXGeneralBol.ttf")
 const LAND_PX := 128  # side of the random height map
 const TEAR_PX := 8  # resolution of the cloud holes, per cell
+const LONE := 0.15  # how much narrower, in cells, is the hole of a lone hit
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
 const FALL_TIME := 2.4  # seconds from the last hit until the explosions on the ground are over
 const PIERCE := 0.3  # moments of the fall, 0..1: through the clouds, then on the ground
@@ -29,9 +29,7 @@ const MARKS := preload("res://assets/marks.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const BEAM_SPEED := 10.0  # cells per second
-const WAKE_TIME := 1.1  # seconds a billow takes to swell, roll over and sink back
-## Billows of cloud: 16 frames across, one kind per row.
-const BILLOW := preload("res://assets/billow.png")
+const WAKE_TIME := 2.2  # seconds the clouds take to close behind the radar
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. A second ship of the same length takes the next look.
@@ -56,7 +54,7 @@ var frame := _layer(FRAME)
 var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
-var wind := _layer(null)
+var deck := CloudDeck.new()
 var rays: Array = []  # {in, out: Vector2i in the margin, n: number, echo: steps, path: cells}
 
 
@@ -64,8 +62,8 @@ func _init() -> void:
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	wrecks.draw.connect(_draw_wrecks)
 	wrecks.clip_contents = true
-	wind.draw.connect(func(): rays.map(_draw_wake))
-	wind.clip_contents = true
+	add_child(deck)
+	clouds.material.set_shader_parameter("sheet", deck.get_texture())
 
 
 func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
@@ -86,7 +84,6 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	_tear_clouds()
 	queue_redraw()
 	wrecks.queue_redraw()
-	wind.queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -153,7 +150,7 @@ func _draw() -> void:
 		_draw_mark(ray)
 
 
-## Layers under the grid: frame, random land, what is below the clouds, clouds with holes, wind.
+## Layers under the grid: frame, random land, what is below the clouds, clouds with holes.
 func _layer(shader: Shader) -> ColorRect:
 	var layer := ColorRect.new()
 	layer.show_behind_parent = true
@@ -171,20 +168,17 @@ func _layer(shader: Shader) -> ColorRect:
 func _dress_board() -> void:
 	if not board.has_meta("land"):
 		board.set_meta("land", _random_land())
-		board.set_meta("sky_offset", Vector2(randf(), randf()))
+		board.set_meta("sky", randi() % 1000)
 	var cells := Vector2(board.dims[0], board.dims[1])
 	frame.size = custom_minimum_size
 	frame.material.set_shader_parameter("cells", cells + Vector2.ONE * 2)
-	for layer in [land, wrecks, clouds, wind]:
+	for layer in [land, wrecks, clouds]:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
-	var sheet := Vector2.ONE * SKY_CELLS * CELL
-	var piece := (cells * cell_size / sheet).min(Vector2.ONE)
 	land.material.set_shader_parameter("land", board.get_meta("land"))
 	land.material.set_shader_parameter("area", cells * cell_size)
-	clouds.material.set_shader_parameter("sheet", SKY)
-	clouds.material.set_shader_parameter("piece", piece)
-	clouds.material.set_shader_parameter("offset", (Vector2.ONE - piece) * board.get_meta("sky_offset"))
+	clouds.material.set_shader_parameter("salt", board.get_meta("sky"))
+	deck.dress(Vector2i(cells), roundi(cell_size * get_viewport_transform().get_scale().x), board.get_meta("sky"))
 	clouds.material.set_shader_parameter("cells", cells)
 
 
@@ -208,7 +202,8 @@ func _random_land() -> ImageTexture:
 
 
 ## Distance (in cells, 0..1) from the nearest torn cell. Touching holes are joined by a segment,
-## so they merge into one opening; diagonal ones get a narrower neck.
+## so they merge into one opening; diagonal ones get a narrower neck. A lone hit is only a small wound,
+## joined to nothing: its shape must not tell which way the ship lies. A second hit opens it up.
 func _tear_clouds() -> void:
 	var torn := {}  # cell -> "miss" or "hit"
 	for cell in board.shots:
@@ -217,6 +212,10 @@ func _tear_clouds() -> void:
 	if key == torn_key:
 		return
 	torn_key = key
+	var lone := {}
+	for cell: Vector2i in torn:
+		if torn[cell] == "hit" and _is_lone(cell, torn):
+			lone[cell] = true
 	var size := Vector2i(board.dims[0], board.dims[1]) * TEAR_PX
 	var field := PackedByteArray()
 	field.resize(size.x * size.y)
@@ -224,10 +223,12 @@ func _tear_clouds() -> void:
 	for cell: Vector2i in torn:
 		for step in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]:
 			var other: Vector2i = cell + step
-			if not torn.has(other):
+			if not torn.has(other) or (other != cell and (lone.has(cell) or lone.has(other))):
 				continue
 			var same_ship: bool = torn[cell] == "hit" and torn[other] == "hit"  # ships never touch
 			var neck := 0.17 if step.x * step.y != 0 and not same_ship else 0.0
+			if lone.has(cell):
+				neck = LONE
 			var a := (Vector2(cell) + Vector2.ONE * 0.5) * TEAR_PX
 			var b := (Vector2(other) + Vector2.ONE * 0.5) * TEAR_PX
 			var from := Vector2i(a.min(b) - Vector2.ONE * TEAR_PX).clampi(0, 9999)
@@ -243,6 +244,15 @@ func _tear_clouds() -> void:
 	clouds.material.set_shader_parameter("tear", ImageTexture.create_from_image(image))
 
 
+## No other hit around it. Ships never touch, so a hit next to a hit is the same ship.
+func _is_lone(cell: Vector2i, torn: Dictionary) -> bool:
+	for x in [-1, 0, 1]:
+		for y in [-1, 0, 1]:
+			if (x != 0 or y != 0) and torn.get(cell + Vector2i(x, y)) == "hit":
+				return false
+	return true
+
+
 func _process(delta: float) -> void:
 	var before := int(clock * BOOM[3])
 	clock += delta
@@ -252,10 +262,11 @@ func _process(delta: float) -> void:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
 	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
+	if flying:
+		deck.blow(_gusts(), clock)
 	if falling or flying or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
-		wind.queue_redraw()
 
 
 ## Where and how to draw a ship: {texture, size, middle, angle}.
@@ -371,32 +382,20 @@ func _ray_color(ray: Dictionary) -> Color:
 	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 
 
-## The radar is never drawn: it is a gust that throws up billows of cloud along its path, and they roll
-## away with the wind. Where a hull turns it the burst is bigger. There is nothing to stir over a hole.
-func _draw_wake(ray: Dictionary) -> void:
-	if _beam_age(ray) >= WAKE_TIME:
-		return
-	var side := BILLOW.get_width() / 16.0
-	for i in ray.path.size():
-		if board.shots.has(ray.path[i]):
+## The radar is never drawn: it is a gust that ploughs through the clouds. One gust per cell of its path:
+## [where, in cells; when it gets there; direction it blows; whether a hull turns it there].
+func _gusts() -> Array:
+	var gusts := []
+	for ray in rays:
+		if _beam_age(ray) >= WAKE_TIME:
 			continue
-		var at := _center(ray.path[i])
-		var into: Vector2 = _inward(ray["in"]) if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
-		var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
-		for k in (4 if into != away else 1):
-			var t: float = (clock - beams[[board, ray.n]] - (i + 0.5 + k * (0.15 if into != away else 0.5)) / BEAM_SPEED) / WAKE_TIME
-			if t < 0.0 or t >= 1.0:
-				continue
-			var salt: int = i * 5 + k * 3
-			var drift := away * (0.8 * sqrt(t) - 0.3)
-			var zoom := 1.15
-			if into != away:  # thrown back from the hull, all around
-				drift = (away - into).normalized().rotated((k - 1.5) * 1.1) * (0.15 + 0.75 * sqrt(t))
-				zoom = 1.3
-			else:
-				drift += away.orthogonal() * (0.16 if salt % 2 else -0.16) * (1.0 + t)
-			var size := Vector2.ONE * 1.6 * cell_size * zoom
-			wind.draw_texture_rect_region(BILLOW, Rect2(at - wind.position + drift * cell_size - size / 2, size), Rect2(Vector2(int(t * 16), salt % 4) * side, Vector2.ONE * side))
+		for i in ray.path.size():
+			var at := _center(ray.path[i])
+			var into: Vector2 = _inward(ray["in"]) if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
+			var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
+			var turned := into != away
+			gusts.append([at / cell_size - Vector2.ONE, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
+	return gusts
 
 
 ## What a ray leaves on the frame. It came home: a brass hook with the steps there and back.
