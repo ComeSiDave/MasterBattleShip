@@ -58,6 +58,7 @@ func test_ray_bounces_back_on_straight_ship() -> void:
 	var t := b.trace_ray(PackedInt32Array([1, 9]), UP)
 	expect(t.exit == PackedInt32Array([1, 9]), "comes back to the bottom of column B")
 	expect(t.exit_dir == PackedInt32Array([0, 1]), "leaves moving down")
+	expect(t.echo == 12, "6 steps to the ship and 6 back")
 
 
 func test_ray_multiple_reflections() -> void:
@@ -67,6 +68,7 @@ func test_ray_multiple_reflections() -> void:
 	b.place_ship(PackedInt32Array([5, 4]), PackedInt32Array([1, 1]), 1)
 	var t := b.trace_ray(PackedInt32Array([1, 9]), UP)
 	expect(t.exit == PackedInt32Array([5, 9]), "exits at the bottom of column F")
+	expect(t.echo == 0, "no echo if it does not come home")
 
 
 func test_ray_in_3d() -> void:

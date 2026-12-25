@@ -20,9 +20,9 @@ var steps: Array
 var shot := {}  # cells already targeted by a missile
 var open_hits := {}  # hit cells of ships not sunk yet
 var empty := {}  # cells known to hold no ship
-var mirror_guesses := {}  # cell -> number of turned rays pointing at it
+var mirror_guesses := {}  # cell -> number of turned or returned rays pointing at it
 var scanned := {}  # radar lines already fired
-var rays := []  # every radar observation: {start, dir, exit, exit_dir, fallen: wrecks already down by then}
+var rays := []  # every radar observation: {start, dir, exit, exit_dir, echo, fallen: wrecks already down by then}
 var sunk_ships := []  # {start, step, length}: wrecks fall and stop deflecting, but older rays did meet them
 
 
@@ -88,9 +88,9 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 	sunk_ships.append({"start": wreck[0], "step": step, "length": wreck.size()})
 
 
-func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt32Array, exit_dir: PackedInt32Array) -> void:
+func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt32Array, exit_dir: PackedInt32Array, echo := 0) -> void:
 	scanned[_line_key(start, dir)] = true
-	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir, "fallen": sunk_ships.size()})
+	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir, "echo": echo, "fallen": sunk_ships.size()})
 	if exit_dir == dir and _on_line(start, dir, exit):
 		# ponytail: assumes a straight ray met nothing; a 4-mirror detour back onto the line is ignored.
 		var c := start
@@ -107,6 +107,11 @@ func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt
 				mirror_guesses[c] = mirror_guesses.get(c, 0) + 1
 				break
 			c = _add(c, dir)
+	elif echo > 0:
+		# Came home: with no mirrors on the way, the wall is half the steps down the line.
+		var wall := _add(start, _scale(dir, echo / 2 - 1))
+		if _in_bounds(wall):
+			mirror_guesses[wall] = mirror_guesses.get(wall, 0) + 1
 
 
 func _target() -> PackedInt32Array:
@@ -169,7 +174,7 @@ func _sampled() -> Dictionary:
 					board.occupied.erase(c)
 				fallen += 1
 			var t: Dictionary = board.trace_ray(r.start, r.dir)
-			if t.exit != r.exit or t.exit_dir != r.exit_dir:
+			if t.exit != r.exit or t.exit_dir != r.exit_dir or t.echo != r.echo:
 				weight *= MISMATCH
 		for ship in board.ships.slice(sunk_ships.size()):
 			for c in ship.cells:
@@ -196,7 +201,7 @@ static func play_solo(ai, board, radars: int, max_turns := 400) -> Dictionary:
 		if move.weapon == "radar":
 			ammo.radar -= 1
 			var t: Dictionary = board.trace_ray(move.start, move.dir)
-			ai.observe_ray(move.start, move.dir, t.exit, t.exit_dir)
+			ai.observe_ray(move.start, move.dir, t.exit, t.exit_dir, t.echo)
 		else:
 			ai.observe_missile(move.cell, board.fire_missile(move.cell))
 	return {"turns": max_turns, "radars": radars - ammo.radar}

@@ -20,7 +20,7 @@ func _ai_match(match_seed: int) -> Match:
 		var move: Dictionary = ais[side].choose(m.sides[side].ammo)
 		if move.weapon == "radar":
 			var e := m.fire_radar(move.start, move.dir)
-			ais[side].observe_ray(move.start, move.dir, e.exit, e.exit_dir)
+			ais[side].observe_ray(move.start, move.dir, e.exit, e.exit_dir, e.echo)
 		else:
 			ais[side].observe_missile(move.cell, m.fire_missile(move.cell).result)
 	return m

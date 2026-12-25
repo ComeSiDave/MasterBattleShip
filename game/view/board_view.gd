@@ -12,6 +12,8 @@ const SKY := preload("res://assets/sky.png")
 const SKY_CELLS := 14.0  # the sky sheet covers this many full-size cells; each board shows its own piece
 const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
+const FRAME := preload("res://view/frame.gdshader")
+const FONT := preload("res://assets/STIXGeneralBol.ttf")
 const LAND_PX := 128  # side of the random height map
 const TEAR_PX := 8  # resolution of the cloud holes, per cell
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
@@ -22,6 +24,13 @@ const IMPACT := 0.5
 const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
 const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
 const SCORCH := preload("res://assets/scorch.png")
+## Brass fittings. Rows: pointer, echo hook, corner plate. Columns: turned right, down, left, up.
+const MARKS := preload("res://assets/marks.png")
+const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
+const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
+const BEAM_SPEED := 10.0  # cells per second
+const WAKE_TIME := 1.6  # seconds the clouds take to settle after the radar went by
+const PUFFS := 32  # same as in clouds.gdshader
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. A second ship of the same length takes the next look.
@@ -32,19 +41,21 @@ const SHIPS := {
 	4: [[preload("res://assets/ship_ves_0.png"), preload("res://assets/ship_ves_1.png"), preload("res://assets/ship_ves_2.png"), preload("res://assets/ship_ves_3.png")]],
 	5: [[preload("res://assets/ship_zep_0.png"), preload("res://assets/ship_zep_1.png"), preload("res://assets/ship_zep_2.png"), preload("res://assets/ship_zep_3.png")]],
 }
-const RAY_COLORS := [Color("ffd60a"), Color("4cc9f0"), Color("f72585"), Color("80ed99"), Color("ff9f1c"), Color("b388ff"), Color("ff595e"), Color("2ec4b6")]
+const RAY_COLORS := [Color("c8452f"), Color("3a78b5"), Color("4f9a5b"), Color("8a559c"), Color("d9822b"), Color("2f9c9c"), Color("b8486f"), Color("8c6a3c")]  # hand-tinted map inks
 
 var board
 var cell_size := CELL
 var show_ships := false
 var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, hit cell] -> clock when this view first showed it
+var beams := {}  # [board, ray number] -> clock when this view first showed it
 var clock := 0.0
 var torn_key := []
+var frame := _layer(FRAME)
 var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
-var rays: Array = []  # {"in": Vector2i, "out": Vector2i, "n": int}, positions in the margin
+var rays: Array = []  # {in, out: Vector2i in the margin, n: number, echo: steps, path: cells}
 
 
 func _init() -> void:
@@ -64,8 +75,12 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	for cell in board.shots:
 		if board.shots[cell] == "hit" and not booms.has([board, cell]):
 			booms[[board, cell]] = clock
+	for ray in rays:
+		if not beams.has([board, ray.n]):
+			beams[[board, ray.n]] = clock
 	_dress_board()
 	_tear_clouds()
+	_stir_clouds()
 	queue_redraw()
 	wrecks.queue_redraw()
 
@@ -93,13 +108,20 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	var w: int = board.dims[0]
 	var h: int = board.dims[1]
+	for i in 4:
+		_fitting(2, i, [Vector2i(-1, -1), Vector2i(w, -1), Vector2i(w, h), Vector2i(-1, h)][i])
 	# Edge labels: letters above/below, numbers left/right. They are also the radar targets.
+	var marked := {}
+	for ray in rays:
+		marked[ray["in"]] = true
+		if _beam_age(ray) >= 0.0:
+			marked[ray.out] = true
 	for x in w:
-		_label(Vector2i(x, -1), LETTERS[x], CREAM)
-		_label(Vector2i(x, h), LETTERS[x], CREAM)
+		_label(Vector2i(x, -1), LETTERS[x], marked)
+		_label(Vector2i(x, h), LETTERS[x], marked)
 	for y in h:
-		_label(Vector2i(-1, y), str(y + 1), CREAM)
-		_label(Vector2i(w, y), str(y + 1), CREAM)
+		_label(Vector2i(-1, y), str(y + 1), marked)
+		_label(Vector2i(w, y), str(y + 1), marked)
 	var sky := Rect2(Vector2.ONE * cell_size, Vector2(w, h) * cell_size)
 	for x in w + 1:
 		draw_line(sky.position + Vector2(x * cell_size, 0), sky.position + Vector2(x * cell_size, sky.size.y), Color(INK, 0.22))
@@ -111,15 +133,12 @@ func _draw() -> void:
 		if falls.get(ship, 0.0) >= PIERCE:
 			for cell in ship.cells:
 				fallen[cell] = true
-		elif show_ships or ship.is_sunk():
-			_draw_ship(ship, falls.get(ship, 0.0) / PIERCE)
+		elif show_ships:
+			_draw_ship(self, ship, falls.get(ship, 0.0) / PIERCE)
 	var hits: Array = board.shots.keys().filter(func(c): return board.shots[c] == "hit" and not fallen.has(c))
 	for cell in hits:
 		if clock - booms[[board, cell]] > 0.3:
-			draw_texture_rect(SCORCH, _rect(Vector2i(cell[0], cell[1])).grow(cell_size * 0.12), false)
-	for cell in hits:
-		if clock - booms[[board, cell]] > 0.3:
-			_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 1.25)
+			_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
 	for cell in hits:
 		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
 		if frame < BOOM[2]:
@@ -127,15 +146,10 @@ func _draw() -> void:
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
 	for ray in rays:
-		draw_rect(_rect(ray["in"]).grow(-1), INK)
-		draw_rect(_rect(ray.out).grow(-1), INK)
-	for ray in rays:
-		var color: Color = RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
-		_arrow(ray["in"], true, color, ray.n)
-		_arrow(ray.out, false, color, ray.n)
+		_draw_mark(ray)
 
 
-## Three layers under the grid: random land, wrecks lying on it, clouds with holes on top.
+## Layers under the grid: frame, random land, what is below the clouds, clouds with holes on top.
 func _layer(shader: Shader) -> ColorRect:
 	var layer := ColorRect.new()
 	layer.show_behind_parent = true
@@ -155,6 +169,8 @@ func _dress_board() -> void:
 		board.set_meta("land", _random_land())
 		board.set_meta("sky_offset", Vector2(randf(), randf()))
 	var cells := Vector2(board.dims[0], board.dims[1])
+	frame.size = custom_minimum_size
+	frame.material.set_shader_parameter("cells", cells + Vector2.ONE * 2)
 	for layer in [land, wrecks, clouds]:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
@@ -190,14 +206,9 @@ func _random_land() -> ImageTexture:
 ## Distance (in cells, 0..1) from the nearest torn cell. Touching holes are joined by a segment,
 ## so they merge into one opening; diagonal ones get a narrower neck.
 func _tear_clouds() -> void:
-	var torn := {}  # cell -> fallen ship, or null for a miss
+	var torn := {}  # cell -> "miss" or "hit"
 	for cell in board.shots:
-		if board.shots[cell] == "miss":
-			torn[Vector2i(cell[0], cell[1])] = null
-	for ship in falls:
-		if falls[ship] >= PIERCE and board.ships.has(ship):
-			for cell in ship.cells:
-				torn[Vector2i(cell[0], cell[1])] = ship
+		torn[Vector2i(cell[0], cell[1])] = board.shots[cell]
 	var key := [board, torn.keys()]
 	if key == torn_key:
 		return
@@ -211,7 +222,7 @@ func _tear_clouds() -> void:
 			var other: Vector2i = cell + step
 			if not torn.has(other):
 				continue
-			var same_ship: bool = torn[cell] != null and torn[cell] == torn[other]
+			var same_ship: bool = torn[cell] == "hit" and torn[other] == "hit"  # ships never touch
 			var neck := 0.17 if step.x * step.y != 0 and not same_ship else 0.0
 			var a := (Vector2(cell) + Vector2.ONE * 0.5) * TEAR_PX
 			var b := (Vector2(other) + Vector2.ONE * 0.5) * TEAR_PX
@@ -236,9 +247,10 @@ func _process(delta: float) -> void:
 		if falls[ship] < 1.0:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
-	if falling:
-		_tear_clouds()
-	if falling or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
+	if flying:
+		_stir_clouds()
+	if falling or flying or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -263,27 +275,46 @@ func _pose(ship) -> Dictionary:
 
 
 ## A flying ship with its shadow on the clouds. While it falls (t from 0 to PIERCE) it shrinks and rolls.
-func _draw_ship(ship, t := 0.0) -> void:
+func _draw_ship(on: CanvasItem, ship, t := 0.0) -> void:
 	var pose := _pose(ship)
+	var middle: Vector2 = pose.middle - (Vector2.ZERO if on == self else wrecks.position)
 	var box := Rect2(-pose.size / 2, pose.size)
 	var zoom := Vector2.ONE * (1.0 - 0.25 * t)
-	draw_set_transform(pose.middle + Vector2(0.05, 0.11) * cell_size * (1.0 - t), pose.angle, zoom)
-	draw_texture_rect(pose.texture, box, false, Color(0.05, 0.17, 0.2, 0.4))
-	draw_set_transform(pose.middle, pose.angle + 0.12 * sin(t * 12), zoom)
-	draw_texture_rect(pose.texture, box, false)
-	draw_set_transform(Vector2.ZERO)
+	on.draw_set_transform(middle + Vector2(0.05, 0.11) * cell_size * (1.0 - t), pose.angle, zoom)
+	on.draw_texture_rect(pose.texture, box, false, Color(0.05, 0.17, 0.2, 0.4))
+	on.draw_set_transform(middle, pose.angle + 0.12 * sin(t * 12), zoom)
+	on.draw_texture_rect(pose.texture, box, false)
+	on.draw_set_transform(Vector2.ZERO)
 
 
-## Under the clouds: the ship goes on falling, hits the ground, breaks in two and smokes.
+## The pieces of a hidden ship that the holes uncover: only the cells already hit.
+func _draw_pieces(ship) -> void:
+	var pose := _pose(ship)
+	var n: int = ship.cells.size()
+	var piece := Vector2(pose.size.x / n, pose.size.y)
+	var sheet: Vector2 = pose.texture.get_size() / Vector2(n, 1)
+	wrecks.draw_set_transform(pose.middle - wrecks.position, pose.angle)
+	for i in n:
+		if ship.hits.has(ship.cells[i]):
+			wrecks.draw_texture_rect_region(pose.texture, Rect2(Vector2(i * piece.x, 0) - pose.size / 2, piece), Rect2(Vector2(i * sheet.x, 0), sheet))
+	wrecks.draw_set_transform(Vector2.ZERO)
+
+
+## Under the clouds: pieces of hidden ships, and sunk ones: each goes on falling, hits the ground, breaks in two and smokes.
 func _draw_wrecks() -> void:
-	for ship in falls:
-		var t: float = falls[ship]
-		if t < PIERCE or not board.ships.has(ship):
+	for ship in board.ships:
+		var t: float = falls.get(ship, 0.0)
+		if t < PIERCE:
+			if not show_ships:
+				if ship.is_sunk():
+					_draw_ship(wrecks, ship, t / PIERCE)
+				else:
+					_draw_pieces(ship)
 			continue
 		var pose := _pose(ship)
 		var middle: Vector2 = pose.middle - wrecks.position
 		var down := t >= IMPACT
-		var zoom := 0.7 if down else lerpf(0.88, 0.7, (t - PIERCE) / (IMPACT - PIERCE))
+		var zoom := 0.7 if down else lerpf(0.75, 0.7, (t - PIERCE) / (IMPACT - PIERCE))
 		var size: Vector2 = pose.size * zoom
 		var sheet: Vector2 = pose.texture.get_size()
 		if down:
@@ -328,22 +359,67 @@ func _draw_last(cell: PackedInt32Array) -> void:
 		draw_polyline(PackedVector2Array([p - Vector2(corner.x * arm, 0), p, p - Vector2(0, corner.y * arm)]), Color.WHITE, maxf(1.5, cell_size * 0.08))
 
 
-## Radar marker on the edge: arrow into the board at the entry, out of it at the exit.
-## A ray that came back gets both arrows on the same cell.
-func _arrow(margin: Vector2i, inward: bool, color: Color, n: int) -> void:
-	var w: int = board.dims[0]
-	var h: int = board.dims[1]
-	var d := Vector2(1, 0) if margin.x < 0 else Vector2(-1, 0) if margin.x >= w else Vector2(0, 1) if margin.y < 0 else Vector2(0, -1)
-	if not inward:
-		d = -d
-	var c := _rect(margin).get_center()
-	var side := Vector2(-d.y, d.x)
-	var k := float(cell_size) / CELL
-	var tip := c + d * cell_size * 0.45
-	draw_line(c - d * cell_size * 0.45, tip, color, 3 * k)
-	draw_colored_polygon(PackedVector2Array([tip, tip - (d * 10 - side * 7) * k, tip - (d * 10 + side * 7) * k]), color)
-	var font := ThemeDB.fallback_font
-	draw_string(font, c + (side * 9 + Vector2(-4, 5)) * k, str(n), HORIZONTAL_ALIGNMENT_LEFT, -1, maxi(8, int(13 * k)), color)
+## Seconds since the beam left the board, negative while it is still travelling.
+func _beam_age(ray: Dictionary) -> float:
+	return clock - beams[[board, ray.n]] - (ray.path.size() + 1) / BEAM_SPEED
+
+
+func _ray_color(ray: Dictionary) -> Color:
+	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
+
+
+## The radar is never drawn: it is a gust that drags the clouds along its path. Where a hull turns it
+## they pile up, then follow the new direction. Each puff is (x, y in cells, drag).
+func _stir_clouds() -> void:
+	var puffs := PackedVector4Array()
+	for ray in rays:
+		var start: float = beams[[board, ray.n]]
+		for i in ray.path.size():
+			var at := Vector2(ray.path[i][0], ray.path[i][1]) + Vector2.ONE * 0.5
+			var into: Vector2 = _inward(ray["in"]) if i == 0 else at - Vector2(ray.path[i - 1][0], ray.path[i - 1][1]) - Vector2.ONE * 0.5
+			var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else Vector2(ray.path[i + 1][0], ray.path[i + 1][1]) + Vector2.ONE * 0.5 - at
+			var hit := into != away
+			for half in 2:
+				var t: float = clock - start - (i + 0.5 + half * 0.5) / BEAM_SPEED
+				if t <= 0.0 or t >= WAKE_TIME:
+					continue
+				var gust := smoothstep(0.0, 0.12, t) * exp(-t * 2.4) * cos(t * 3.2) * 0.34
+				var bump := hit and half == 0
+				var p := at + away * half * 0.5
+				var drag := (into.lerp(away, smoothstep(0.05, 0.35, t)) * 1.7 if bump else away) * gust
+				puffs.append(Vector4(p.x, p.y, drag.x, drag.y))
+	if puffs.size() > PUFFS:
+		puffs = puffs.slice(puffs.size() - PUFFS)
+	clouds.material.set_shader_parameter("puff_count", puffs.size())
+	puffs.resize(PUFFS)
+	clouds.material.set_shader_parameter("puffs", puffs)
+
+
+## What a ray leaves on the frame. It came home: a brass hook with the steps there and back.
+## It left elsewhere: two pointers of the same colour and roman number, inwards and outwards.
+func _draw_mark(ray: Dictionary) -> void:
+	var inward := _inward(ray["in"])
+	var out := _beam_age(ray) >= 0.0
+	if ray.echo > 0 and out:
+		_fitting(1, TURNS.find(inward), ray["in"])
+		# The hook is open outwards, so its number sits a little out of the centre.
+		_write(_rect(ray["in"]).get_center() - inward * cell_size * 0.06, str(ray.echo), 20, INK)
+		return
+	_fitting(0, TURNS.find(inward), ray["in"], _ray_color(ray))
+	_write(_rect(ray["in"]).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+	if out:
+		_fitting(0, TURNS.find(-_inward(ray.out)), ray.out, _ray_color(ray))
+		_write(_rect(ray.out).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+
+
+## Direction from a margin cell into the board.
+func _inward(margin: Vector2i) -> Vector2:
+	return Vector2(1, 0) if margin.x < 0 else Vector2(-1, 0) if margin.x >= board.dims[0] else Vector2(0, 1) if margin.y < 0 else Vector2(0, -1)
+
+
+func _fitting(row: int, turn: int, cell: Vector2i, tint := Color.WHITE) -> void:
+	var side := MARKS.get_width() / 4.0
+	draw_texture_rect_region(MARKS, _rect(cell), Rect2(Vector2(turn, row) * side, Vector2.ONE * side), tint)
 
 
 func _center(cell: PackedInt32Array) -> Vector2:
@@ -354,11 +430,12 @@ func _rect(cell: Vector2i) -> Rect2:
 	return Rect2(Vector2(cell + Vector2i.ONE) * cell_size, Vector2.ONE * cell_size)
 
 
-func _label(cell: Vector2i, text: String, color: Color, boxed := false) -> void:
-	var r := _rect(cell)
-	if boxed:
-		draw_rect(r.grow(-2), Color(0, 0, 0, 0.6))
-	var font := ThemeDB.fallback_font
-	var size := maxi(8, 16 * cell_size / CELL)
-	var pos := Vector2(r.position.x, r.get_center().y + font.get_ascent(size) * 0.35)
-	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_CENTER, cell_size, size, color)
+func _label(cell: Vector2i, text: String, marked: Dictionary) -> void:
+	if not marked.has(cell):
+		_write(_rect(cell).get_center() - _inward(cell) * cell_size * 0.01, text, 19, INK)
+
+
+## Text centred on a point; `size` is for full-size cells.
+func _write(c: Vector2, text: String, size: int, color: Color) -> void:
+	size = maxi(7, size * cell_size / CELL)
+	draw_string(FONT, c + Vector2(-cell_size, FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_CENTER, cell_size * 2, size, color)

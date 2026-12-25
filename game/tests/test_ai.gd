@@ -73,3 +73,9 @@ func test_wrecks_are_remembered_for_ray_replay() -> void:
 	var board := Board.new(SIZE)
 	expect(board.place_ship(w.start, w.step, w.length), "the wreck can be rebuilt")
 	expect(board.occupied.has(_cell(3, 4)) and board.occupied.has(_cell(2, 5)), "on the right cells")
+
+
+func test_echo_points_at_the_wall() -> void:
+	var ai := AI.new(SIZE, FLEET, 2)
+	ai.observe_ray(_cell(0, 3), _cell(1, 0), _cell(0, 3), _cell(-1, 0), 8)
+	expect(ai.choose({"radar": 0}).cell == _cell(3, 3), "8 steps there and back: the ship is on the 4th cell")

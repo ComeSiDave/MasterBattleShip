@@ -9,7 +9,7 @@ const FORMAT := 1
 var rules: Resource  # match_rules.gd
 var rng_seed: int
 var rng := RandomNumberGenerator.new()
-var sides: Array = []  # {board, ammo: {missile, radar}, rays: [{start, dir, exit, exit_dir}]}
+var sides: Array = []  # {board, ammo: {missile, radar}, rays: [{start, dir, exit, exit_dir, echo, path}]}
 var turn := 0
 var winner := -1  # -1 while the match is on
 var commands: Array = []  # accepted commands, JSON-friendly (plain int arrays)
@@ -137,7 +137,7 @@ func _radar(c: Dictionary) -> Dictionary:
 		return {}
 	me.ammo.radar -= 1
 	var t: Dictionary = opp.board.trace_ray(start, _v(c.dir))
-	var ray := {"start": start, "dir": _v(c.dir), "exit": t.exit, "exit_dir": t.exit_dir}
+	var ray := {"start": start, "dir": _v(c.dir), "exit": t.exit, "exit_dir": t.exit_dir, "echo": t.echo, "path": t.path}
 	me.rays.append(ray)
 	var event := ray.duplicate()
 	event.merge({"weapon": "radar", "side": turn, "n": me.rays.size()})

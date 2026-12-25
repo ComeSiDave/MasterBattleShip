@@ -174,9 +174,9 @@ func _fire_radar(start: PackedInt32Array, dir: PackedInt32Array) -> String:
 	if e.is_empty():
 		return ""
 	if players[side].ai:
-		players[side].ai.observe_ray(start, dir, e.exit, e.exit_dir)
+		players[side].ai.observe_ray(start, dir, e.exit, e.exit_dir, e.echo)
 	var mark := _mark(e, e.n)
-	var where := "è tornato indietro" if mark["in"] == mark.out else "è uscito da " + _edge_name(mark.out)
+	var where := "è tornato in %d passi" % e.echo if e.echo > 0 else "è uscito da " + _edge_name(mark.out)
 	return "%s: radar %d da %s, %s." % [players[side].name, e.n, _edge_name(mark["in"]), where]
 
 
@@ -285,7 +285,7 @@ func _marks(side: int) -> Array:
 
 
 func _mark(ray: Dictionary, n: int) -> Dictionary:
-	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n}
+	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n, "echo": ray.echo, "path": ray.path}
 
 
 ## Cream text and dark ink buttons on the petrol background (project setting).
