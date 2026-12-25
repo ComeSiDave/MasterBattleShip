@@ -13,10 +13,14 @@ const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
 const FRAME := preload("res://view/frame.gdshader")
 const FONT := preload("res://assets/STIXGeneralBol.ttf")
-const TEAR_PX := 8  # resolution of the cloud holes, per cell
-const LONE := 0.14  # how much narrower, in cells, is the hole of a lone hit
-const WIDE := -0.08  # and how much wider one that shows a ship
-const LIVE_FPS := 20.0  # at rest the sky moves slowly: no need to redraw it at full speed
+const HOLE := 0.62  # radius of a hole, in cells
+const WOUND := 0.75  # of the one that shows a ship
+const LONE := 0.36  # and of the one of a lone hit
+const OPEN_TIME := 3.0  # seconds before the vapour starts to close a hole, and to finish
+const HEAL_TIME := 5.0
+const WRECK_HAZE := 0.62  # a wreck stays in sight through the haze: this much of its hole never closes
+const MAX_HOLES := 48
+const LIVE_FPS := 20.0  # the clouds move slowly: no need to redraw them at full speed
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
 const FALL_TIME := 2.4  # seconds from the last hit until the explosions on the ground are over
 const PIERCE := 0.3  # moments of the fall, 0..1: through the clouds, then on the ground
@@ -24,6 +28,7 @@ const IMPACT := 0.5
 ## Flip-books: [sheet, frames across, frames, frames per second, cells wide].
 const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
 const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
+const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 9.0, 1.6]
 const SCORCH := preload("res://assets/scorch.png")
 ## Brass fittings. Rows: pointer, echo hook, corner plate. Columns: turned right, down, left, up.
 const MARKS := preload("res://assets/marks.png")
@@ -47,10 +52,9 @@ var board
 var cell_size := CELL
 var show_ships := false
 var falls := {}  # sunk ship -> progress of its fall, 0..1
-var booms := {}  # [board, hit cell] -> clock when this view first showed it
+var booms := {}  # [board, shot cell] -> clock when this view first showed it
 var beams := {}  # [board, ray number] -> clock when this view first showed it
 var clock := 0.0
-var torn_key := []
 var frame := _layer(FRAME)
 var land := _layer(LAND)
 var wrecks := _layer(null)
@@ -76,13 +80,13 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 		if ship.is_sunk() and not falls.has(ship):
 			falls[ship] = 0.0
 	for cell in board.shots:
-		if board.shots[cell] == "hit" and not booms.has([board, cell]):
+		if not booms.has([board, cell]):
 			booms[[board, cell]] = clock
 	for ray in rays:
 		if not beams.has([board, ray.n]):
 			beams[[board, ray.n]] = clock
 	_dress_board()
-	_tear_clouds()
+	_stir()
 	queue_redraw()
 	wrecks.queue_redraw()
 
@@ -138,6 +142,11 @@ func _draw() -> void:
 		elif show_ships:
 			_draw_ship(self, ship, falls.get(ship, 0.0) / PIERCE)
 	var hits: Array = board.shots.keys().filter(func(c): return board.shots[c] == "hit" and not fallen.has(c))
+	for cell in board.shots:  # what is left once the clouds have closed
+		if board.shots[cell] == "miss" and clock - booms[[board, cell]] > 0.3:
+			_draw_smoke(cell, 0.95, Color(1.0, 1.0, 1.0, 0.75))
+		elif fallen.has(cell):
+			_draw_smoke(cell, 1.05, Color(0.34, 0.34, 0.36))
 	for cell in hits:
 		if clock - booms[[board, cell]] > 0.3:
 			_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
@@ -177,71 +186,50 @@ func _dress_board() -> void:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
 	land.material.set_shader_parameter("cells", cells)
+	land.material.set_shader_parameter("origin", board.get_meta("land"))
 	deck.dress(Vector2i(cells), roundi(cell_size * get_viewport_transform().get_scale().x), board.get_meta("sky"))
 	clouds.material.set_shader_parameter("cells", cells)
 
 
-## Distance (in cells, 0..1) from the nearest torn cell. Touching holes are joined by a segment,
-## so they merge into one opening; diagonal ones get a narrower neck. A lone hit is only a small wound,
-## joined to nothing: its shape must not tell which way the ship lies. A second hit opens it up.
-func _tear_clouds() -> void:
-	var torn := {}  # cell -> "miss" or "hit"
-	for cell in board.shots:
-		torn[Vector2i(cell[0], cell[1])] = board.shots[cell]
-	var key := [board, torn.keys()]
-	if key == torn_key:
-		return
-	torn_key = key
-	var lone := {}
-	for cell: Vector2i in torn:
-		if torn[cell] == "hit" and _is_lone(cell, torn):
-			lone[cell] = true
-	var size := Vector2i(board.dims[0], board.dims[1]) * TEAR_PX
-	var field := PackedByteArray()
-	field.resize(size.x * size.y)
-	field.fill(255)
-	for cell: Vector2i in torn:
-		for step in [Vector2i.ZERO, Vector2i(1, 0), Vector2i(0, 1), Vector2i(1, 1), Vector2i(-1, 1)]:
-			var other: Vector2i = cell + step
-			if not torn.has(other) or (other != cell and (lone.has(cell) or lone.has(other))):
-				continue
-			var same_ship: bool = torn[cell] == "hit" and torn[other] == "hit"  # ships never touch
-			var neck := 0.17 if step.x * step.y != 0 and not same_ship else 0.0
-			if lone.has(cell):
-				neck = LONE
-			elif same_ship:
-				neck = WIDE
-			var a := (Vector2(cell) + Vector2.ONE * 0.5) * TEAR_PX
-			var b := (Vector2(other) + Vector2.ONE * 0.5) * TEAR_PX
-			var from := Vector2i(a.min(b) - Vector2.ONE * TEAR_PX).clampi(0, 9999)
-			var to := Vector2i(a.max(b) + Vector2.ONE * TEAR_PX).min(size)
-			for y in range(from.y, to.y):
-				for x in range(from.x, to.x):
-					var p := Vector2(x + 0.5, y + 0.5)
-					var near := Geometry2D.get_closest_point_to_segment(p, a, b)
-					var d := maxi(0, int((p.distance_to(near) / TEAR_PX + neck) * 255))
-					if d < field[y * size.x + x]:
-						field[y * size.x + x] = d
-	var image := Image.create_from_data(size.x, size.y, false, Image.FORMAT_R8, field)
-	var tear := ImageTexture.create_from_image(image)
-	deck.open(tear)
+## Everything that moves the clouds now: the wind, the radar, the missiles.
+func _stir() -> void:
+	var holes := _holes()
 	for layer in [land, clouds]:
-		layer.material.set_shader_parameter("tear", tear)
+		layer.material.set_shader_parameter("holes", holes)
+		layer.material.set_shader_parameter("count", mini(holes.size(), MAX_HOLES))
+	clouds.material.set_shader_parameter("now", clock)
+	deck.blow(_gusts(), clock)
 
 
-## No other hit around it. Ships never touch, so a hit next to a hit is the same ship.
-func _is_lone(cell: Vector2i, torn: Dictionary) -> bool:
-	for x in [-1, 0, 1]:
-		for y in [-1, 0, 1]:
-			if (x != 0 or y != 0) and torn.get(cell + Vector2i(x, y)) == "hit":
-				return false
-	return true
-
-
-## How far the land has slid below the fleet, in cells. The ships hover on the spot, so it comes and goes,
-## and wrecks stay below their own hole.
-func _sway() -> Vector2:
-	return Vector2(sin(clock * 0.16), sin(clock * 0.11 + 1.0)) * 0.2
+## Holes still open: x, y, radius in cells, and how clear the view is, 0..1. A missile tears the clouds and the
+## vapour closes them again; what stays is smoke or fire. A lone hit is only a small wound: its shape must not
+## tell which way the ship lies. The next hit on the same ship opens it wider, all along.
+func _holes() -> PackedVector4Array:
+	var holes := PackedVector4Array()
+	var struck := {}  # hit cell -> [when to count from, how many hits, haze that stays]
+	for ship in board.ships:
+		var last := -INF
+		for cell in ship.hits:
+			last = maxf(last, booms.get([board, cell], clock))
+		if ship.is_sunk():
+			last += FALL_TIME
+		for cell in ship.hits:
+			struck[cell] = [last, ship.hits.size(), WRECK_HAZE if ship.is_sunk() else 0.0]
+	var shots: Array = board.shots.keys()
+	shots.reverse()  # the latest first, in case there are too many
+	for cell in shots:
+		var info: Array = struck.get(cell, [booms.get([board, cell], clock), 0, 0.0])
+		var age: float = clock - info[0]
+		var clear := maxf(info[2], 1.0 - smoothstep(OPEN_TIME, OPEN_TIME + HEAL_TIME, age))
+		if info[1] < 2:
+			clear *= smoothstep(0.0, 0.2, age)
+		if clear > 0.0:
+			holes.append(Vector4(cell[0] + 0.5, cell[1] + 0.5, [HOLE, LONE, WOUND][mini(info[1], 2)] * (0.55 + 0.45 * clear), clear))
+			for other in struck if info[1] > 1 else {}:  # joins two hits side by side, diagonals too
+				if maxi(absi(other[0] - cell[0]), absi(other[1] - cell[1])) == 1 and (other[1] - cell[1]) * 3 + other[0] - cell[0] > 0:
+					holes.append(Vector4((cell[0] + other[0] + 1) / 2.0, (cell[1] + other[1] + 1) / 2.0, holes[-1].z, clear))
+	holes.resize(MAX_HOLES if not holes.is_empty() else 0)
+	return holes
 
 
 func _process(delta: float) -> void:
@@ -255,12 +243,9 @@ func _process(delta: float) -> void:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
 	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
-	var live := int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS)
-	if live:
-		land.material.set_shader_parameter("origin", board.get_meta("land") - _sway())
-	if live or flying:
-		deck.blow(_gusts(), clock)
-	if falling or flying or (live and (show_ships or not falls.is_empty())) or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if flying or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
+		_stir()
+	if falling or flying or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -287,8 +272,7 @@ func _pose(ship) -> Dictionary:
 ## A flying ship with its shadow on the clouds. While it falls (t from 0 to PIERCE) it shrinks and rolls.
 func _draw_ship(on: CanvasItem, ship, t := 0.0) -> void:
 	var pose := _pose(ship)
-	var bob := Vector2(sin(clock * 0.45 + pose.middle.x), cos(clock * 0.36 + pose.middle.y)) * 0.03 * cell_size
-	var middle: Vector2 = pose.middle + bob - (Vector2.ZERO if on == self else wrecks.position)
+	var middle: Vector2 = pose.middle - (Vector2.ZERO if on == self else wrecks.position)
 	var box := Rect2(-pose.size / 2, pose.size)
 	var zoom := Vector2.ONE * (1.0 - 0.25 * t)
 	on.draw_set_transform(middle + Vector2(0.05, 0.11) * cell_size * (1.0 - t), pose.angle, zoom)
@@ -323,7 +307,7 @@ func _draw_wrecks() -> void:
 					_draw_pieces(ship)
 			continue
 		var pose := _pose(ship)
-		var middle: Vector2 = pose.middle - wrecks.position + _sway() * cell_size * minf(1.0, (t - PIERCE) / (IMPACT - PIERCE))
+		var middle: Vector2 = pose.middle - wrecks.position
 		var down := t >= IMPACT
 		var zoom := 0.7 if down else lerpf(0.75, 0.7, (t - PIERCE) / (IMPACT - PIERCE))
 		var size: Vector2 = pose.size * zoom
@@ -349,16 +333,20 @@ func _draw_wrecks() -> void:
 
 
 ## One frame of a flip-book centred on a point.
-func _draw_book(on: CanvasItem, book: Array, frame: int, c: Vector2, zoom := 1.0) -> void:
+func _draw_book(on: CanvasItem, book: Array, frame: int, c: Vector2, zoom := 1.0, tint := Color.WHITE) -> void:
 	var side: float = book[0].get_width() / book[1]
 	var size: float = book[4] * cell_size * zoom
 	on.draw_texture_rect_region(book[0], Rect2(c - Vector2.ONE * size / 2, Vector2.ONE * size),
-		Rect2(Vector2(frame % book[1], frame / book[1]) * side, Vector2.ONE * side))
+		Rect2(Vector2(frame % book[1], frame / book[1]) * side, Vector2.ONE * side), tint)
 
 
 ## Endless fire and smoke; `salt` keeps neighbouring fires out of step.
 func _draw_fire(on: CanvasItem, c: Vector2, salt: int, zoom := 1.0) -> void:
 	_draw_book(on, FIRE, (int(clock * FIRE[3]) + salt * 7) % FIRE[2], c, zoom)
+
+
+func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
+	_draw_book(self, SMOKE, (int(clock * SMOKE[3]) + cell[0] * 7 + cell[1] * 11) % SMOKE[2], _center(cell) + Vector2(0.12, -0.16) * cell_size * zoom, zoom, tint)
 
 
 ## White corners around the last missile.
@@ -392,6 +380,10 @@ func _gusts() -> Array:
 			var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
 			var turned := into != away
 			gusts.append([at / cell_size - Vector2.ONE, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
+	for cell in board.shots:
+		var when: float = booms.get([board, cell], clock)
+		if clock - when < WAKE_TIME:
+			gusts.push_front([Vector2(cell[0] + 0.5, cell[1] + 0.5), when, Vector2.ZERO, true])
 	return gusts
 
 

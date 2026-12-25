@@ -2,7 +2,8 @@ shader_type canvas_item;
 // Land far below, made up on the spot from noise and different in every match: sea with engraved waterlines,
 // beaches, woods, rivers, mountains with snow. Worked out only where a hole lets it be seen.
 
-uniform sampler2D tear : filter_linear, repeat_disable, hint_default_white;  // distance from a hole, in cells
+uniform vec4 holes[48];  // x, y, radius in cells, how clear 0..1
+uniform int count = 0;
 uniform vec2 cells = vec2(10.0);
 uniform vec2 origin = vec2(0.0);  // which piece of the world is below, in cells
 
@@ -33,11 +34,15 @@ float height(vec2 p) {
 
 void fragment() {
 	COLOR = vec4(0.12, 0.33, 0.40, 1.0);
-	if (texture(tear, UV).r < 0.56) {
+	bool seen = false;
+	for (int i = 0; i < count; i++) {
+		seen = seen || length(UV * cells - holes[i].xy) < holes[i].z;
+	}
+	if (seen) {
 		vec2 p = UV * cells + origin;
 		float h = height(p);
-		// Slope from the neighbouring pixels: two heights less to work out. Only the rim gets it wrong, under the puffs.
-		vec2 slope = vec2(dFdx(h) / dFdx(p.x), dFdy(h) / dFdy(p.y));
+		vec2 e = vec2(0.04, 0.0);
+		vec2 slope = vec2(height(p + e.xy) - h, height(p + e.yx) - h) / e.x;
 		float lit = clamp(0.62 + dot(slope, vec2(0.62, 0.78)) * 0.55, 0.0, 1.25);  // light from the top left
 		vec3 ink = vec3(0.06, 0.17, 0.20);
 

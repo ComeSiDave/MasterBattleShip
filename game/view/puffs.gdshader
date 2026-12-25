@@ -1,43 +1,54 @@
 shader_type canvas_item;
 render_mode skip_vertex_transform;
-// One cotton puff of the cloud deck. It breathes slowly, stands around the holes instead of being cut by
-// them, and a gust shoves it along and aside before it drifts back to its place.
-// INSTANCE_CUSTOM: picture 0..7, height 0..1, two random numbers.
+// One cotton puff of the cloud deck. It travels with the wind at its own altitude, swells where a mountain of
+// cloud reaches that altitude and melts where it does not. Gusts and blasts shove it aside for a moment.
+// INSTANCE_CUSTOM: picture 0..7, altitude 0..1 (-1: the floor, always there), two random numbers.
 
-uniform sampler2D tear : filter_linear, repeat_disable, hint_default_white;  // distance from a hole, in cells
-uniform vec4 gusts[64];  // x, y in cells; seconds since the gust got there; 1 where it bursts against a hull
+uniform vec4 peaks[64];  // mountains: x, y, radius in cells, height 0..1
+uniform int peak_count = 0;
+uniform vec2 drift = vec2(0.0);  // how far the wind has blown, in cells
+uniform vec2 field = vec2(14.0);  // the board and its margin: what leaves on one side comes back on the other
+uniform vec4 gusts[64];  // x, y in cells; seconds since the gust got there; 1 where it bursts
 uniform vec2 ways[64];  // direction it blows
 uniform int count = 0;
-uniform float now = 0.0;
 uniform float px = 64.0;  // side of a cell
-uniform vec2 cells = vec2(10.0);
+
+const vec2 TO_LIGHT = vec2(-0.62, -0.78);  // top left, like everything else
+
+float height(vec2 p) {
+	float h = 0.0;
+	for (int i = 0; i < peak_count; i++) {
+		vec2 d = (p - peaks[i].xy) / peaks[i].z;
+		h = max(h, peaks[i].w * sqrt(max(0.0, 1.0 - dot(d, d))));
+	}
+	return h;
+}
 
 void vertex() {
-	vec2 rest = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xy / px;
-	vec2 corner = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy / px - rest;
+	vec2 home = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xy / px;
+	vec2 corner = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy / px - home;
 	float high = INSTANCE_CUSTOM.y;
+	vec2 rest = mod(home + drift * (0.85 + 0.35 * high), field) - 2.0;  // the margin, see MARGIN
 
-	// Holes: a puff that would cover one stands on its rim. High ones stay further out, so the hole is a funnel.
-	float d = textureLod(tear, rest / cells, 0.0).r;
-	float radius = abs(corner.x) * 0.84;
-	float slim = mix(min(1.0, 0.24 / radius), 1.0, smoothstep(0.5, 1.0, d));
-	float rim = 0.3 + 0.1 * high + radius * slim * 0.9;
-	if (d < rim) {
-		vec2 e = vec2(0.13, 0.0);
-		vec2 out_of = vec2(textureLod(tear, (rest + e.xy) / cells, 0.0).r - textureLod(tear, (rest - e.xy) / cells, 0.0).r,
-				textureLod(tear, (rest + e.yx) / cells, 0.0).r - textureLod(tear, (rest - e.yx) / cells, 0.0).r);
-		float steep = length(out_of);
-		rest += out_of / max(steep, 0.001) * (rim - d) * 0.95;
-		slim *= smoothstep(0.03, 0.1, steep);  // right in the middle: blown away
-		slim *= smoothstep(0.6, 0.85, textureLod(tear, rest / cells, 0.0).r / rim);  // pushed into another hole: too
+	float h = height(rest);
+	float grown = 1.0;
+	vec3 tint = vec3(0.45, 0.66, 0.72);  // valley floor
+	if (high >= 0.0) {
+		grown = high == 0.0 ? 1.0 : smoothstep(high - 0.02, high + 0.14, h);
+		grown *= 1.0 - smoothstep(high + 0.45, high + 0.55, h);  // buried ones are not drawn
 	}
-	COLOR.rgb = mix(COLOR.rgb, vec3(1.12, 1.08, 1.0), 0.75 * (1.0 - smoothstep(rim, rim + 0.25, d)) * step(0.01, high));  // torn edges catch the light
-	corner *= slim;
-
-	// Breathing: slow waves roll through the deck, more at the top than in the valleys.
-	float wave = now * 0.45 + dot(rest, vec2(0.55, 0.38));
-	rest += vec2(sin(wave), cos(wave * 0.8 + INSTANCE_CUSTOM.z)) * 0.075 * high;
-	corner *= 1.0 + 0.05 * sin(now * 0.6 + INSTANCE_CUSTOM.w * 6.28);
+	if (grown > 0.0 && high >= 0.0) {
+		float facing = height(rest - TO_LIGHT * 0.35) - height(rest + TO_LIGHT * 0.35);
+		float shadow = 0.0;
+		for (int i = 1; i < 5; i++) {
+			shadow = max(shadow, height(rest + TO_LIGHT * float(i) * 0.5) - h - float(i) * 0.14);
+		}
+		float lit = clamp(0.42 + 0.5 * h - 1.15 * facing - 1.3 * shadow, 0.0, 1.0);
+		tint = lit < 0.5 ? mix(tint, vec3(0.80, 0.91, 0.93), lit * 2.0) : mix(vec3(0.80, 0.91, 0.93), vec3(1.12, 1.08, 1.0), lit * 2.0 - 1.0);
+	}
+	COLOR.rgb *= tint;
+	COLOR.a *= smoothstep(0.0, 0.6, grown);  // it condenses out of thin air, already almost full size
+	corner *= grown > 0.0 ? 0.6 + 0.4 * grown : 0.0;
 
 	vec2 shove = vec2(0.0);
 	float weight = 0.0;
@@ -52,7 +63,7 @@ void vertex() {
 		float near = exp(-dot(from, from) / mix(0.5, 1.1, burst));
 		float push = near * t * exp(1.0 - t);  // up at once, back slowly
 		vec2 aside = from - ways[i] * dot(from, ways[i]) * (1.0 - burst);
-		shove += push * (ways[i] * mix(0.6, 0.4, burst) + aside / (length(aside) + 0.25) * mix(1.0, 1.35, burst));
+		shove += push * (ways[i] * mix(0.7, 0.4, burst) + aside / (length(aside) + 0.25) * mix(1.2, 1.35, burst));
 		weight += near;
 		low = max(low, push * exp(-dot(aside, aside) * 6.0));
 	}
@@ -60,7 +71,7 @@ void vertex() {
 	float amount = length(shove);
 	shove += (INSTANCE_CUSTOM.zw - 0.5) * amount * 0.7;  // no two puffs move alike
 	corner *= 1.0 + 0.3 * amount - 0.55 * low;
-	VERTEX = (rest + corner + shove * (0.45 + 0.55 * high)) * px;
+	VERTEX = (rest + corner + shove * (high < 0.0 ? 0.4 : 0.85 + 0.25 * high)) * px;
 	float kind = floor(INSTANCE_CUSTOM.x + 0.5);
 	UV.y = 1.0 - UV.y;  // a QuadMesh stands upside down in 2D
 	UV = (UV + vec2(mod(kind, 4.0), floor(kind / 4.0))) / vec2(4.0, 2.0);
