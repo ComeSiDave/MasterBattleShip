@@ -22,8 +22,8 @@ var open_hits := {}  # hit cells of ships not sunk yet
 var empty := {}  # cells known to hold no ship
 var mirror_guesses := {}  # cell -> number of turned rays pointing at it
 var scanned := {}  # radar lines already fired
-var rays := []  # every radar observation: {start, dir, exit, exit_dir}
-var sunk_ships := []  # {start, step, length}: wrecks still deflect rays
+var rays := []  # every radar observation: {start, dir, exit, exit_dir, fallen: wrecks already down by then}
+var sunk_ships := []  # {start, step, length}: wrecks fall and stop deflecting, but older rays did meet them
 
 
 func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
@@ -90,7 +90,7 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 
 func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt32Array, exit_dir: PackedInt32Array) -> void:
 	scanned[_line_key(start, dir)] = true
-	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir})
+	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir, "fallen": sunk_ships.size()})
 	if exit_dir == dir and _on_line(start, dir, exit):
 		# ponytail: assumes a straight ray met nothing; a 4-mirror detour back onto the line is ignored.
 		var c := start
@@ -162,7 +162,12 @@ func _sampled() -> Dictionary:
 		if not placed:
 			continue
 		var weight := 1.0
+		var fallen := 0
 		for r in rays:
+			while fallen < r.fallen:  # rays are in time order: drop each wreck when it fell
+				for c in board.ships[fallen].cells:
+					board.occupied.erase(c)
+				fallen += 1
 			var t: Dictionary = board.trace_ray(r.start, r.dir)
 			if t.exit != r.exit or t.exit_dir != r.exit_dir:
 				weight *= MISMATCH

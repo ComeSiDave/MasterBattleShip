@@ -20,6 +20,15 @@ func test_missile_miss_hit_sunk() -> void:
 	expect(b.all_sunk(), "fleet sunk")
 
 
+func test_sunk_ship_stops_deflecting() -> void:
+	var b := _board()
+	b.place_ship(PackedInt32Array([1, 4]), PackedInt32Array([1, -1]), 2)
+	b.fire_missile(PackedInt32Array([1, 4]))
+	expect(b.trace_ray(PackedInt32Array([1, 9]), UP).exit == PackedInt32Array([9, 4]), "a damaged ship still mirrors")
+	b.fire_missile(PackedInt32Array([2, 3]))
+	expect(b.trace_ray(PackedInt32Array([1, 9]), UP).exit == PackedInt32Array([1, 0]), "a fallen ship lets the ray through")
+
+
 func test_ships_cannot_touch() -> void:
 	var b := _board()
 	b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, 0]), 3)

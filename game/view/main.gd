@@ -37,6 +37,7 @@ var overlay := Button.new()
 
 
 func _ready() -> void:
+	theme = _theme()
 	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -75,7 +76,7 @@ func _ready() -> void:
 	own_view.cell_pressed.connect(_on_place)
 
 	var style := StyleBoxFlat.new()
-	style.bg_color = Color("16202a")
+	style.bg_color = BoardView.INK
 	for state in ["normal", "hover", "pressed", "focus"]:
 		overlay.add_theme_stylebox_override(state, style)
 	overlay.add_theme_font_size_override("font_size", 28)
@@ -146,7 +147,7 @@ func _fire_missile(cell: PackedInt32Array) -> String:
 		return ""
 	if players[side].ai:
 		players[side].ai.observe_missile(cell, e.result)
-	var text: String = {"miss": "acqua", "hit": "colpito", "sunk": "colpito e affondato"}[e.result]
+	var text: String = {"miss": "a vuoto", "hit": "colpito", "sunk": "colpito e abbattuto"}[e.result]
 	return "%s: missile su %s, %s." % [players[side].name, _name(cell), text]
 
 
@@ -263,6 +264,22 @@ func _marks(side: int) -> Array:
 
 func _mark(ray: Dictionary, n: int) -> Dictionary:
 	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n}
+
+
+## Cream text and dark ink buttons on the petrol background (project setting).
+func _theme() -> Theme:
+	var t := Theme.new()
+	t.set_color("font_color", "Label", BoardView.CREAM)
+	for type in ["Button", "OptionButton"]:
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			var box := StyleBoxFlat.new()
+			box.bg_color = BoardView.INK.lightened(0.12) if state == "hover" else BoardView.INK
+			box.set_corner_radius_all(6)
+			box.set_content_margin_all(7)
+			t.set_stylebox(state, type, box)
+		t.set_color("font_color", type, BoardView.CREAM)
+		t.set_color("font_disabled_color", type, Color(BoardView.CREAM, 0.4))
+	return t
 
 
 func _row(parent: Control) -> HFlowContainer:

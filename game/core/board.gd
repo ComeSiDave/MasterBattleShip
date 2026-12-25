@@ -69,7 +69,7 @@ func place_random_fleet(lengths: Array, rng: RandomNumberGenerator) -> void:
 			return
 
 
-## Returns "miss", "hit" or "sunk".
+## Returns "miss", "hit" or "sunk". A sunk ship falls off the sky: it no longer deflects rays.
 func fire_missile(cell: PackedInt32Array) -> String:
 	var ship = occupied.get(cell)
 	if ship == null:
@@ -77,7 +77,11 @@ func fire_missile(cell: PackedInt32Array) -> String:
 		return "miss"
 	shots[cell] = "hit"
 	ship.hits[cell] = true
-	return "sunk" if ship.is_sunk() else "hit"
+	if not ship.is_sunk():
+		return "hit"
+	for c in ship.cells:
+		occupied.erase(c)
+	return "sunk"
 
 
 func all_sunk() -> bool:

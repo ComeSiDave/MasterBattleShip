@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://fuo5bpue0hot"
-path="res://.godot/imported/ship_stern.svg-f075f4a8c3723936ada20309ef1b60d5.ctex"
+uid="uid://cdmbhrjqipkkx"
+path="res://.godot/imported/ship_zep.png-ae0afbc26b2389199068f5cbe039d51a.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ship_stern.svg"
-dest_files=["res://.godot/imported/ship_stern.svg-f075f4a8c3723936ada20309ef1b60d5.ctex"]
+source_file="res://assets/ship_zep.png"
+dest_files=["res://.godot/imported/ship_zep.png-ae0afbc26b2389199068f5cbe039d51a.ctex"]
 
 [params]
 
@@ -23,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
@@ -38,6 +38,3 @@ process/hdr_as_srgb=false
 process/hdr_clamp_exposure=false
 process/size_limit=0
 detect_3d/compress_to=1
-svg/scale=1.0
-editor/scale_with_editor_scale=false
-editor/convert_colors_with_editor_theme=false
