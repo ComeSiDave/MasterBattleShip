@@ -18,8 +18,8 @@ const WOUND := 0.75  # of the one that shows a ship
 const LONE := 0.36  # and of the one of a lone hit
 const OPEN_TIME := 3.0  # seconds before the vapour starts to close a hole, and to finish
 const HEAL_TIME := 5.0
-const WRECK_HAZE := 0.62  # a wreck stays in sight through the haze: this much of its hole never closes
-const MAX_HOLES := 48
+const WRECK_GAP := 0.85  # a wreck stays in sight: this much of its hole never closes
+const HOLLOW := 0.4  # a burning cell stays a hollow in the clouds, closed at the bottom
 const LIVE_FPS := 20.0  # the clouds move slowly: no need to redraw them at full speed
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
 const FALL_TIME := 2.4  # seconds from the last hit until the explosions on the ground are over
@@ -29,6 +29,7 @@ const IMPACT := 0.5
 const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
 const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
 const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 7.0, 2.4]
+const STROKES := preload("res://assets/strokes.png")  # one per row
 const SCORCH := preload("res://assets/scorch.png")
 ## Brass fittings. Rows: pointer, echo hook, corner plate. Columns: turned right, down, left, up.
 const MARKS := preload("res://assets/marks.png")
@@ -146,12 +147,12 @@ func _draw() -> void:
 		for cell in hits:
 			if clock - booms[[board, cell]] > 0.3:
 				_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
-	for cell in board.shots:  # what is left once the clouds have closed: grey smoke, black smoke, a lot of it
-		if clock - booms[[board, cell]] > 0.3:
-			if board.shots[cell] == "miss":
-				_draw_smoke(cell, 0.6, Color(0.74, 0.79, 0.83))
-			else:
-				_draw_smoke(cell, 1.25 if fallen.has(cell) else 0.65, Color(0.34, 0.33, 0.34))
+	for cell in board.shots:  # what is left once the clouds have closed: a cross in ink, or black smoke
+		var age: float = clock - booms[[board, cell]]
+		if board.shots[cell] == "miss":
+			_draw_cross(cell, age - OPEN_TIME)
+		elif age > 0.3 and show_ships and not fallen.has(cell):
+			_draw_smoke(cell, 0.65, Color(0.34, 0.33, 0.34))
 	for cell in hits:
 		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
 		if frame < BOOM[2]:
@@ -198,9 +199,8 @@ func _stir() -> void:
 	var holes := _holes()
 	for layer in [land, clouds]:
 		layer.material.set_shader_parameter("holes", holes)
-		layer.material.set_shader_parameter("count", mini(holes.size(), MAX_HOLES))
-	clouds.material.set_shader_parameter("now", clock)
-	deck.blow(_gusts(), clock)
+		layer.material.set_shader_parameter("count", mini(holes.size(), CloudDeck.MAX_HOLES))
+	deck.blow(_gusts(), holes, _smoke(), clock)
 
 
 ## Holes still open: x, y, radius in cells, and how clear the view is, 0..1. A missile tears the clouds and the
@@ -208,7 +208,7 @@ func _stir() -> void:
 ## tell which way the ship lies. The next hit on the same ship opens it wider, all along.
 func _holes() -> PackedVector4Array:
 	var holes := PackedVector4Array()
-	var struck := {}  # hit cell -> [when to count from, how many hits, haze that stays]
+	var struck := {}  # hit cell -> [when to count from, how many hits, how much stays open]
 	for ship in board.ships:
 		var last := -INF
 		for cell in ship.hits:
@@ -216,7 +216,7 @@ func _holes() -> PackedVector4Array:
 		if ship.is_sunk():
 			last += FALL_TIME
 		for cell in ship.hits:
-			struck[cell] = [last, ship.hits.size(), WRECK_HAZE if ship.is_sunk() else 0.0]
+			struck[cell] = [last, ship.hits.size(), WRECK_GAP if ship.is_sunk() else HOLLOW]
 	var shots: Array = board.shots.keys()
 	shots.reverse()  # the latest first, in case there are too many
 	for cell in shots:
@@ -230,8 +230,20 @@ func _holes() -> PackedVector4Array:
 			for other in struck if info[1] > 1 else {}:  # joins two hits side by side, diagonals too
 				if maxi(absi(other[0] - cell[0]), absi(other[1] - cell[1])) == 1 and (other[1] - cell[1]) * 3 + other[0] - cell[0] > 0:
 					holes.append(Vector4((cell[0] + other[0] + 1) / 2.0, (cell[1] + other[1] + 1) / 2.0, holes[-1].z, clear))
-	holes.resize(MAX_HOLES if not holes.is_empty() else 0)
+	holes.resize(CloudDeck.MAX_HOLES if not holes.is_empty() else 0)
 	return holes
+
+
+## Smoke rising out of the clouds, see CloudDeck.blow. On ships in full view it is drawn by _draw_smoke instead.
+func _smoke() -> Array:
+	var smoke := []
+	for ship in board.ships:
+		var fallen: bool = falls.get(ship, 0.0) >= PIERCE
+		for cell in ship.hits:
+			if fallen or not show_ships:
+				var on := smoothstep(0.2, 2.5, clock - booms.get([board, cell], clock))
+				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5), (1.1 if fallen else 0.9) * on, 0.0])
+	return smoke
 
 
 func _process(delta: float) -> void:
@@ -347,6 +359,21 @@ func _draw_book(on: CanvasItem, book: Array, frame: int, c: Vector2, zoom := 1.0
 ## Endless fire and smoke; `salt` keeps neighbouring fires out of step.
 func _draw_fire(on: CanvasItem, c: Vector2, salt: int, zoom := 1.0) -> void:
 	_draw_book(on, FIRE, (int(clock * FIRE[3]) + salt * 7) % FIRE[2], c, zoom)
+
+
+## A miss, noted on the chart by hand: two strokes out of eight, never the same pair of angles. `age` is in seconds.
+func _draw_cross(cell: PackedInt32Array, age: float) -> void:
+	var dice := RandomNumberGenerator.new()
+	dice.seed = hash([cell, board.get_meta("land")])
+	var c := _center(cell) + Vector2(dice.randf_range(-0.05, 0.05), dice.randf_range(-0.05, 0.05)) * cell_size
+	var first := dice.randi() % 8
+	for i in 2:
+		var drawn := smoothstep(0.0, 0.22, age - i * 0.3)  # the pen draws one, then the other
+		var kind := (first + i * dice.randi_range(1, 7)) % 8
+		var side := Vector2(1.0, 0.25) * dice.randf_range(0.72, 0.88) * cell_size
+		draw_set_transform(c, (0.25 + 0.5 * i) * PI + dice.randf_range(-0.2, 0.2), Vector2(1, [-1, 1][dice.randi() % 2]))
+		draw_texture_rect_region(STROKES, Rect2(-side / 2, side * Vector2(drawn, 1)), Rect2(0, kind * 64, 256 * drawn, 64))
+	draw_set_transform(Vector2.ZERO)
 
 
 ## A plume rising from a cell, with its shadow on the clouds.

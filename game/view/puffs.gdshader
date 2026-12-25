@@ -2,7 +2,9 @@ shader_type canvas_item;
 render_mode skip_vertex_transform;
 // One cotton puff of the cloud deck. It travels with the wind at its own altitude, swells where a mountain of
 // cloud reaches that altitude and melts where it does not. Gusts and blasts shove it aside for a moment.
-// INSTANCE_CUSTOM: picture 0..7, altitude 0..1 (-1: the floor, always there), two random numbers.
+// A missile digs a crater in the heights: puffs are shoved outwards, sink along its walls and melt.
+// Smoke is made of the same puffs, born black in the crater and carried off by the wind.
+// INSTANCE_CUSTOM: picture 0..7, altitude 0..1 (-1: the floor, always there; 2 + n: smoke of source n), two random numbers.
 
 uniform vec4 peaks[64];  // mountains: x, y, radius in cells, height 0..1
 uniform int peak_count = 0;
@@ -11,9 +13,26 @@ uniform vec2 field = vec2(14.0);  // the board and its margin: what leaves on on
 uniform vec4 gusts[64];  // x, y in cells; seconds since the gust got there; 1 where it bursts
 uniform vec2 ways[64];  // direction it blows
 uniform int count = 0;
+uniform vec4 holes[48];  // craters: x, y, radius in cells, how open 0..1
+uniform int hole_count = 0;
+uniform vec4 sources[64];  // smoke: x, y; size of the plume, negative for a tuft that stays there; 0 black .. 1 grey
+uniform int source_count = 0;
+uniform float now = 0.0;
+uniform vec2 wind = vec2(0.64, -0.77);  // direction only
 uniform float px = 64.0;  // side of a cell
 
+varying float smoky;  // 1 dense smoke, 0 cloud
+
 const vec2 TO_LIGHT = vec2(-0.62, -0.78);  // top left, like everything else
+
+// Radius where nothing is left, not even the floor.
+float gap(vec4 hole) {
+	return hole.z * smoothstep(0.35, 1.0, hole.w);
+}
+
+vec3 soot(float grey) {
+	return mix(vec3(0.20, 0.20, 0.23), vec3(0.33, 0.37, 0.40), grey);
+}
 
 float height(vec2 p) {
 	float h = 0.0;
@@ -21,10 +40,40 @@ float height(vec2 p) {
 		vec2 d = (p - peaks[i].xy) / peaks[i].z;
 		h = max(h, peaks[i].w * sqrt(max(0.0, 1.0 - dot(d, d))));
 	}
+	for (int i = 0; i < hole_count; i++) {
+		float rim = gap(holes[i]);
+		float wall = smoothstep(rim - 0.1, rim + 0.6, length(p - holes[i].xy));
+		h = min(h, mix(h, wall * 1.1, smoothstep(0.0, 0.5, holes[i].w)));
+	}
 	return h;
 }
 
 void vertex() {
+	smoky = 0.0;
+	float kind = floor(INSTANCE_CUSTOM.x + 0.5);
+	UV.y = 1.0 - UV.y;  // a QuadMesh stands upside down in 2D
+	UV = (UV + vec2(mod(kind, 4.0), floor(kind / 4.0))) / vec2(4.0, 2.0);
+	if (INSTANCE_CUSTOM.y > 1.5) {
+		int n = int(INSTANCE_CUSTOM.y - 1.5);
+		vec4 source = n < source_count ? sources[n] : vec4(0.0);
+		float age = fract(now / 13.0 + INSTANCE_CUSTOM.z);
+		float side = INSTANCE_CUSTOM.w - 0.5;  // across the plume: -0.5 is towards the light
+		float far = 1.45 * pow(age, 0.85);
+		vec2 at = wind * (far - 0.15) + vec2(-wind.y, wind.x) * side * -(0.25 + 0.6 * far);
+		float grown = 0.42 + 0.75 * sqrt(age);
+		if (source.z < 0.0) {
+			float turn = INSTANCE_CUSTOM.z * 40.0;
+			at = vec2(cos(turn), sin(turn)) * 0.42 * sqrt(INSTANCE_CUSTOM.w) + wind * 0.2 * (age - 0.5);
+			side = dot(at, -TO_LIGHT);
+			grown = 0.95;
+		}
+		grown *= smoothstep(0.0, 0.12, age) * (1.0 - 0.6 * smoothstep(0.8, 1.0, age));
+		VERTEX = (source.xy + at * abs(source.z) + (MODEL_MATRIX * vec4(VERTEX, 0.0, 0.0)).xy / px * abs(source.z) * grown) * px;
+		float spent = source.z < 0.0 ? 0.0 : smoothstep(0.38, 0.9, age);  // smoke ends up as cloud
+		smoky = 1.0 - spent;
+		COLOR.rgb *= mix(soot(source.w) * (1.1 - 0.9 * side), vec3(0.80, 0.91, 0.93), spent);
+		COLOR.a *= 1.0 - smoothstep(0.75, 1.0, age);
+	} else {
 	vec2 home = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xy / px;
 	vec2 corner = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy / px - home;
 	float high = INSTANCE_CUSTOM.y;
@@ -71,8 +120,29 @@ void vertex() {
 	float amount = length(shove);
 	shove += (INSTANCE_CUSTOM.zw - 0.5) * amount * 0.7;  // no two puffs move alike
 	corner *= 1.0 + 0.3 * amount - 0.55 * low;
-	VERTEX = (rest + corner + shove * (high < 0.0 ? 0.4 : 0.85 + 0.25 * high)) * px;
-	float kind = floor(INSTANCE_CUSTOM.x + 0.5);
-	UV.y = 1.0 - UV.y;  // a QuadMesh stands upside down in 2D
-	UV = (UV + vec2(mod(kind, 4.0), floor(kind / 4.0))) / vec2(4.0, 2.0);
+
+	// Craters: out of the way first, then what still hangs over the gap melts.
+	float radius = 0.42 * length(MODEL_MATRIX[0].xy) / px;
+	vec2 moved = rest;
+	for (int i = 0; i < hole_count; i++) {
+		vec2 from = rest - holes[i].xy + (INSTANCE_CUSTOM.zw - 0.5) * 0.1;
+		float inside = max(0.0, gap(holes[i]) + radius * 0.8 - length(from)) * step(0.36, holes[i].w);
+		moved += from / (length(from) + 0.02) * inside * 0.6;
+	}
+	float room = 1.0;
+	for (int i = 0; i < hole_count; i++) {
+		if (holes[i].w > 0.36) {
+			room = min(room, (length(moved - holes[i].xy) - gap(holes[i]) + 0.1) / radius);
+		}
+	}
+	room = clamp(room, 0.0, 1.0);
+	corner *= room;
+	COLOR.a *= smoothstep(0.0, 0.45, room);
+	VERTEX = (moved + corner + shove * (high < 0.0 ? 0.4 : 0.85 + 0.25 * high)) * px;
+	}
+}
+
+void fragment() {
+	float relief = texture(TEXTURE, UV).g;
+	COLOR.rgb *= mix(1.0, 0.35 + 2.0 * pow(relief, 5.0), smoky);  // dark smoke needs a stronger relief to show it
 }

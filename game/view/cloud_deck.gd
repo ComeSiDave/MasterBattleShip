@@ -6,11 +6,14 @@ extends SubViewport
 
 const PUFFS := preload("res://assets/puffs.png")
 const SHADER := preload("res://view/puffs.gdshader")
-const WIND := Vector2(0.03, -0.014)  # cells per second, the way the smoke leans
+const WIND := Vector2(0.021, -0.025)  # cells per second, the way the smoke leans
 const MARGIN := 2.0  # cells around the board where clouds come from and go to
 const PLOT := 1.9  # one mountain at a time for each plot of this side
 const LIFE := 110.0  # seconds from the first tuft to the last
 const MAX_PEAKS := 64
+const MAX_HOLES := 48
+const MAX_SOURCES := 64
+const PLUME := 26  # puffs of smoke for each source
 const MAX_GUSTS := 64  # ponytail: a longer path only stirs its first 64 cells
 
 var puffs := MultiMeshInstance2D.new()
@@ -43,8 +46,19 @@ func dress(cells: Vector2i, px: int, salt: int) -> void:
 	puffs.multimesh = _scatter(cells, salt)
 
 
-## Gusts: [where, in cells; when; direction; whether it bursts there].
-func blow(gusts: Array, now: float) -> void:
+## Gusts: [where, in cells; when; direction; whether it bursts there]. Holes: x, y, radius, how open.
+## Smoke: [where; size of the plume, negative for a tuft that stays there; 0 black .. 1 grey].
+func blow(gusts: Array, holes: PackedVector4Array, smoke: Array, now: float) -> void:
+	puffs.material.set_shader_parameter("hole_count", mini(holes.size(), MAX_HOLES))
+	puffs.material.set_shader_parameter("holes", holes)
+	var sources := PackedVector4Array()
+	for s in smoke.slice(0, MAX_SOURCES):
+		sources.append(Vector4(s[0].x, s[0].y, s[1], s[2]))
+	puffs.material.set_shader_parameter("source_count", sources.size())
+	sources.resize(MAX_SOURCES)
+	puffs.material.set_shader_parameter("sources", sources)
+	puffs.material.set_shader_parameter("now", now)
+	puffs.material.set_shader_parameter("wind", WIND.normalized())
 	var points := PackedVector4Array()
 	var ways := PackedVector2Array()
 	for g in gusts.slice(0, MAX_GUSTS):
@@ -93,6 +107,9 @@ func _scatter(cells: Vector2i, salt: int) -> MultiMesh:
 				var at := Vector2(x + rng.randf(), y + rng.randf()) * gap
 				var side: float = layer[2] * rng.randf_range(0.75, 1.2)
 				spots.append([Transform2D(0.0, Vector2(side, side), 0.0, at), Color(rng.randi() % 8, layer[0] + (rng.randf() * 0.1 if layer[0] > 0.0 else 0.0), rng.randf(), rng.randf())])
+	for n in MAX_SOURCES:
+		for i in PLUME:
+			spots.append([Transform2D(0.0, Vector2.ONE * rng.randf_range(0.42, 0.66), 0.0, Vector2.ZERO), Color(rng.randi() % 8, 2.0 + n, (i + rng.randf()) / PLUME, rng.randf())])
 	var mesh := MultiMesh.new()
 	mesh.mesh = QuadMesh.new()
 	mesh.use_custom_data = true
