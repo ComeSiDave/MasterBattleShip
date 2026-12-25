@@ -28,7 +28,7 @@ const IMPACT := 0.5
 ## Flip-books: [sheet, frames across, frames, frames per second, cells wide].
 const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
 const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
-const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 9.0, 1.6]
+const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 7.0, 2.4]
 const SCORCH := preload("res://assets/scorch.png")
 ## Brass fittings. Rows: pointer, echo hook, corner plate. Columns: turned right, down, left, up.
 const MARKS := preload("res://assets/marks.png")
@@ -142,14 +142,16 @@ func _draw() -> void:
 		elif show_ships:
 			_draw_ship(self, ship, falls.get(ship, 0.0) / PIERCE)
 	var hits: Array = board.shots.keys().filter(func(c): return board.shots[c] == "hit" and not fallen.has(c))
-	for cell in board.shots:  # what is left once the clouds have closed
-		if board.shots[cell] == "miss" and clock - booms[[board, cell]] > 0.3:
-			_draw_smoke(cell, 0.95, Color(1.0, 1.0, 1.0, 0.75))
-		elif fallen.has(cell):
-			_draw_smoke(cell, 1.05, Color(0.34, 0.34, 0.36))
-	for cell in hits:
+	if show_ships:  # hidden ships burn below the clouds, see _draw_wrecks
+		for cell in hits:
+			if clock - booms[[board, cell]] > 0.3:
+				_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
+	for cell in board.shots:  # what is left once the clouds have closed: grey smoke, black smoke, a lot of it
 		if clock - booms[[board, cell]] > 0.3:
-			_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
+			if board.shots[cell] == "miss":
+				_draw_smoke(cell, 0.6, Color(0.74, 0.79, 0.83))
+			else:
+				_draw_smoke(cell, 1.25 if fallen.has(cell) else 0.65, Color(0.34, 0.33, 0.34))
 	for cell in hits:
 		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
 		if frame < BOOM[2]:
@@ -305,6 +307,8 @@ func _draw_wrecks() -> void:
 					_draw_ship(wrecks, ship, t / PIERCE)
 				else:
 					_draw_pieces(ship)
+					for cell in ship.hits:
+						_draw_fire(wrecks, _center(cell) - wrecks.position + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
 			continue
 		var pose := _pose(ship)
 		var middle: Vector2 = pose.middle - wrecks.position
@@ -345,8 +349,12 @@ func _draw_fire(on: CanvasItem, c: Vector2, salt: int, zoom := 1.0) -> void:
 	_draw_book(on, FIRE, (int(clock * FIRE[3]) + salt * 7) % FIRE[2], c, zoom)
 
 
+## A plume rising from a cell, with its shadow on the clouds.
 func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
-	_draw_book(self, SMOKE, (int(clock * SMOKE[3]) + cell[0] * 7 + cell[1] * 11) % SMOKE[2], _center(cell) + Vector2(0.12, -0.16) * cell_size * zoom, zoom, tint)
+	var frame := (int(clock * SMOKE[3]) + cell[0] * 7 + cell[1] * 11) % int(SMOKE[2])
+	var c := _center(cell) + (Vector2(0.72, -0.8) * zoom + Vector2(-0.22, 0.25)) * cell_size  # mostly inside its own cell
+	_draw_book(self, SMOKE, frame, c + Vector2(0.1, 0.2) * cell_size * zoom, zoom, Color(0.0, 0.12, 0.16, 0.22))
+	_draw_book(self, SMOKE, frame, c, zoom, tint)
 
 
 ## White corners around the last missile.

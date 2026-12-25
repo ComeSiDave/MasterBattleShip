@@ -36,7 +36,7 @@ void fragment() {
 	vec2 p = UV * cells;
 	float open = thin(p);
 	if (open > 0.0) {
-		vec2 q = p - vec2(0.085, -0.04) * now;  // wisps go with the wind
+		vec2 q = p - vec2(0.03, -0.014) * now;  // wisps go with the wind
 		float wisps = noise(q * 3.0 + 7.0) * 0.55 + noise(q * 7.0) * 0.3 + noise(q * 15.0) * 0.15;
 		float gone = smoothstep(0.12, 0.5, open * 1.5 + wisps * 0.55 * smoothstep(0.0, 0.2, open) + (0.75 - cloud.g) * 0.5 * smoothstep(0.0, 0.3, open));
 		cloud = mix(cloud, vec3(0.93, 0.97, 0.95), 0.75 * smoothstep(0.0, 0.5, gone));  // thin vapour is bright

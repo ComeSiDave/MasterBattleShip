@@ -6,10 +6,10 @@ extends SubViewport
 
 const PUFFS := preload("res://assets/puffs.png")
 const SHADER := preload("res://view/puffs.gdshader")
-const WIND := Vector2(0.085, -0.04)  # cells per second, the way the smoke leans
+const WIND := Vector2(0.03, -0.014)  # cells per second, the way the smoke leans
 const MARGIN := 2.0  # cells around the board where clouds come from and go to
 const PLOT := 1.9  # one mountain at a time for each plot of this side
-const LIFE := 55.0  # seconds from the first tuft to the last
+const LIFE := 110.0  # seconds from the first tuft to the last
 const MAX_PEAKS := 64
 const MAX_GUSTS := 64  # ponytail: a longer path only stirs its first 64 cells
 

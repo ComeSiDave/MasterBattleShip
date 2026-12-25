@@ -28,7 +28,7 @@ float hills(vec2 p) {
 // Below 0 it is sea, around 1 a snowy peak.
 float height(vec2 p) {
 	float coast = hills(p * 0.33) * 1.3 + 0.16;
-	float ridge = max(0.0, 1.0 - abs(hills(p * 0.62 + 40.0)) * 3.2);
+	float ridge = max(0.0, 1.0 - abs(hills(p * 0.62 + 40.0)) * 2.6);
 	return coast * 0.55 + ridge * ridge * 0.85 * smoothstep(0.02, 0.35, coast) + 0.05 * noise(p * 9.0);
 }
 
@@ -54,11 +54,14 @@ void fragment() {
 		float trees = smoothstep(0.0, 0.08, noise(p * 1.7 + 60.0) + 0.35 * noise(p * 7.0));
 		float crowns = 0.5 + 0.9 * noise(p * 26.0);
 		ground = mix(ground, mix(vec3(0.13, 0.27, 0.20), vec3(0.33, 0.47, 0.27), crowns), trees * (1.0 - smoothstep(0.3, 0.42, h)));
-		ground = mix(ground, vec3(0.55, 0.46, 0.37), smoothstep(0.34, 0.52, h + 0.1 * noise(p * 12.0)));
-		ground = mix(ground, vec3(0.96, 0.96, 0.92), smoothstep(0.62, 0.72, h + 0.12 * noise(p * 10.0)));
+		ground = mix(ground, mix(vec3(0.50, 0.39, 0.29), vec3(0.36, 0.31, 0.29), smoothstep(0.45, 0.8, h)), smoothstep(0.32, 0.46, h + 0.1 * noise(p * 12.0)));
+		ground = mix(ground, vec3(0.96, 0.96, 0.92), smoothstep(0.93, 1.0, h + 0.25 * noise(p * 10.0)));
 		float river = abs(noise(p * 0.8 + 90.0) + 0.2 * noise(p * 3.0));
 		ground = mix(ground, vec3(0.20, 0.45, 0.52), (1.0 - smoothstep(0.012, 0.028, river)) * (1.0 - smoothstep(0.2, 0.32, h)));
 		ground *= 0.45 + 0.8 * lit;
+		// Gullies: strokes down the slopes, as on old maps. Snow only on the summits, or it would pass for cloud.
+		float gully = abs(fract(dot(p, vec2(-0.78, 0.62)) * 9.0 + 2.5 * noise(p * 4.0)) - 0.5) * 2.0;
+		ground = mix(ground, ink, 0.55 * smoothstep(0.55, 0.95, gully) * smoothstep(0.4, 0.6, h) * (1.0 - smoothstep(0.5, 0.95, lit)));
 		ground = mix(vec3(0.90, 0.82, 0.60), ground, smoothstep(0.004, 0.03, h));  // beach
 
 		vec3 color = mix(sea, ground, smoothstep(-0.003, 0.003, h));
