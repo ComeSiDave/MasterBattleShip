@@ -1,15 +1,21 @@
 extends RefCounted
 ## Opponent AI. It knows only what a player knows: missile results, sunk events, radar exits.
-## Level 0: random missiles. 1: hunt and target. 2: probability density plus radar deduction.
+## Level 0: random missiles. 2: weighs the fleets that explain every clue at once.
+## Level 1 does that half of the time; otherwise it just shoots around its hits.
 
 const Board := preload("res://core/board.gd")
-const MIRROR_WEIGHT := 1000
-## Fleets sampled per turn once radar data exists, and the weight kept per ray a sample fails to explain.
-const SAMPLES := 120
-const MISMATCH := 0.1
+## The walk through possible fleets (Metropolis): steps per turn, one fleet kept every KEEP steps.
+## The rounds go on, up to ROUNDS, while fewer than ENOUGH fleets explain the clues.
+const CHAINS := 6
+const STEPS := 800
+const ROUNDS := 5
+const ENOUGH := 300
+const CHASE := 1.5  # how much a cell beside an open hit is worth, against its odds alone
+const KEEP := 4
+const STRICT := 2.5  # how unlikely a fleet becomes for each clue it fails to explain
 
-## Fire a radar when an unscanned line holds this many times the best single cell's score.
-var radar_ratio := 5.0
+## Fire a radar when its answer is worth this many bits, plus two for a sure hit given up.
+var radar_bits := 1.2
 var level: int
 var rng := RandomNumberGenerator.new()
 var dims: PackedInt32Array
@@ -20,10 +26,15 @@ var steps: Array
 var shot := {}  # cells already targeted by a missile
 var open_hits := {}  # hit cells of ships not sunk yet
 var empty := {}  # cells known to hold no ship
-var mirror_guesses := {}  # cell -> number of turned or returned rays pointing at it
-var scanned := {}  # radar lines already fired
 var rays := []  # every radar observation: {start, dir, exit, exit_dir, echo, fallen: wrecks already down by then}
 var sunk_ships := []  # {start, step, length}: wrecks fall and stop deflecting, but older rays did meet them
+# Tables for the deduction. Cells are numbers here; a heading is axis * 2, plus 1 when it goes backwards.
+var hints := {}  # cell numbers where one hull alone would explain a ray
+var id := {}  # cell -> number
+var hop := PackedInt32Array()  # [cell * headings + heading] -> next cell, or -1 off the board
+var turned := []  # [ship direction][heading] -> heading after the hull
+var placements := {}  # length -> [{cells, halo: cells plus neighbours, step}]
+var fleets := []  # the walkers: {ships: placement per fleet slot, at: cell -> slot + 1 or 0}
 
 
 func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
@@ -34,23 +45,19 @@ func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
 	offsets = Board.neighbour_offsets(dims.size())
 	steps = Board.directions(dims.size())
 	rng.randomize()
+	if level >= 1:
+		_build_tables()
 
 
 ## Returns {"weapon": "missile", "cell": c} or {"weapon": "radar", "start": s, "dir": d}.
 func choose(ammo: Dictionary) -> Dictionary:
+	if level >= 2 or (level == 1 and rng.randf() < 0.5):
+		var move := _deduce(ammo.get("radar", 0) > 0)
+		if not move.is_empty():
+			return move
 	if level >= 1 and not open_hits.is_empty():
 		return {"weapon": "missile", "cell": _target()}
-	if level < 2:
-		return {"weapon": "missile", "cell": _pick(cells.filter(_is_unknown))}
-	var scores := _density() if rays.is_empty() else _sampled()
-	for cell in mirror_guesses:
-		if _is_unknown(cell):
-			scores[cell] = scores.get(cell, 0) + mirror_guesses[cell] * MIRROR_WEIGHT
-	if ammo.get("radar", 0) > 0:
-		var line := _best_line(scores)
-		if not line.is_empty():
-			return line
-	return {"weapon": "missile", "cell": _pick_best(scores)}
+	return {"weapon": "missile", "cell": _pick(cells.filter(_is_unknown))}
 
 
 func observe_missile(cell: PackedInt32Array, result: String) -> void:
@@ -78,6 +85,7 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 			if _in_bounds(n) and not ship.has(n):
 				empty[n] = true
 	fleet.erase(ship.size())
+	fleets.clear()
 	var wreck := ship.keys()
 	wreck.sort_custom(func(a, b):
 		for i in a.size():
@@ -89,29 +97,18 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 
 
 func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt32Array, exit_dir: PackedInt32Array, echo := 0) -> void:
-	scanned[_line_key(start, dir)] = true
 	rays.append({"start": start, "dir": dir, "exit": exit, "exit_dir": exit_dir, "echo": echo, "fallen": sunk_ships.size()})
-	if exit_dir == dir and _on_line(start, dir, exit):
-		# ponytail: assumes a straight ray met nothing; a 4-mirror detour back onto the line is ignored.
-		var c := start
-		while _in_bounds(c):
-			if not open_hits.has(c):
-				empty[c] = true
-			c = _add(c, dir)
-	elif exit_dir != _scale(dir, -1):
-		# Turned: guess a single mirror where the entry line meets the exit line.
-		var axis := _axis(exit_dir)
-		var c := start
-		while _in_bounds(c):
-			if _matches_except(c, exit, axis):
-				mirror_guesses[c] = mirror_guesses.get(c, 0) + 1
-				break
-			c = _add(c, dir)
-	elif echo > 0:
-		# Came home: with no mirrors on the way, the wall is half the steps down the line.
-		var wall := _add(start, _scale(dir, echo / 2 - 1))
-		if _in_bounds(wall):
-			mirror_guesses[wall] = mirror_guesses.get(wall, 0) + 1
+	if level == 0:
+		return
+	# The wall is half the steps down the line; a single mirror is where the lines in and out cross.
+	var c := _add(start, _scale(dir, echo / 2 - 1)) if echo > 0 else start.duplicate()
+	if echo == 0:
+		for i in c.size():
+			if dir[i] != 0:
+				c[i] = exit[i]
+	if id.has(c) and exit_dir != dir:
+		hints[id[c]] = true
+		rays[-1].hint = id[c]
 
 
 func _target() -> PackedInt32Array:
@@ -125,70 +122,253 @@ func _target() -> PackedInt32Array:
 	return _pick_best(scores)
 
 
-## How many still-possible ship placements cover each unknown cell.
-func _density() -> Dictionary:
-	var counts := {}
+func _build_tables() -> void:
+	for i in cells.size():
+		id[cells[i]] = i
+	for c in cells:
+		for h in dims.size() * 2:
+			hop.append(id.get(_add(c, _heading_dir(h)), -1))
+	for step in steps:
+		var ship := Board.Ship.new()
+		var axes := range(dims.size()).filter(func(i): return step[i] != 0)
+		if axes.size() == 2:
+			ship.axis_a = axes[0]
+			ship.axis_b = axes[1]
+			ship.mirror = step[axes[0]] * step[axes[1]]
+		turned.append(range(dims.size() * 2).map(func(h): return _heading(ship.deflect(_heading_dir(h)))))
 	for length in fleet:
-		for start in cells:
-			for step in steps:
-				var placement := []
-				for k in length:
-					var c := _add(start, _scale(step, k))
-					if not _in_bounds(c) or empty.has(c) or (shot.has(c) and not open_hits.has(c)):
-						placement.clear()
-						break
-					placement.append(c)
-				for c in placement:
-					if _is_unknown(c):
-						counts[c] = counts.get(c, 0) + 1
-	return counts
+		if not placements.has(length):
+			placements[length] = []
+			for start in cells:
+				for s in steps.size():
+					if _in_bounds(_add(start, _scale(steps[s], length - 1))):
+						placements[length].append(_placement(start, s, length))
 
 
-## Samples random fleets that fit what is known, replays every observed ray on each one,
-## and weights cells by how well their fleets explain the exits (returned and multi-bounce rays included).
-## ponytail: plain Monte Carlo with soft weights; switch to MCMC if accuracy on big boards falls short.
-func _sampled() -> Dictionary:
-	var scores := {}
-	for s in SAMPLES:
-		var board := Board.new(dims)
-		for w in sunk_ships:
-			board.place_ship(w.start, w.step, w.length)
-		var placed := true
-		for length in fleet:
-			placed = false
-			for attempt in 60:
-				var start: PackedInt32Array = cells[rng.randi_range(0, cells.size() - 1)]
-				var step: PackedInt32Array = steps[rng.randi_range(0, steps.size() - 1)]
-				if _free_run(start, step, length) and board.place_ship(start, step, length):
-					placed = true
-					break
-			if not placed:
-				break
-		if not placed:
-			continue
-		var weight := 1.0
-		var fallen := 0
-		for r in rays:
-			while fallen < r.fallen:  # rays are in time order: drop each wreck when it fell
-				for c in board.ships[fallen].cells:
-					board.occupied.erase(c)
-				fallen += 1
-			var t: Dictionary = board.trace_ray(r.start, r.dir)
-			if t.exit != r.exit or t.exit_dir != r.exit_dir or t.echo != r.echo:
-				weight *= MISMATCH
-		for ship in board.ships.slice(sunk_ships.size()):
-			for c in ship.cells:
-				scores[c] = scores.get(c, 0.0) + weight
-	return scores
-
-
-## True if a ship could lie here: no cell known empty or already shot.
-func _free_run(start: PackedInt32Array, step: PackedInt32Array, length: int) -> bool:
+func _placement(start: PackedInt32Array, s: int, length: int) -> Dictionary:
+	var body := PackedInt32Array()
+	var halo := {}
 	for k in length:
-		var c := _add(start, _scale(step, k))
-		if not _in_bounds(c) or not _is_unknown(c):
+		var c := _add(start, _scale(steps[s], k))
+		body.append(id[c])
+		halo[id[c]] = true
+		for o in offsets:
+			if id.has(_add(c, o)):
+				halo[id[_add(c, o)]] = true
+	return {"cells": body, "halo": PackedInt32Array(halo.keys()), "step": s}
+
+
+## Walks through whole fleets, preferring those that explain every hit, miss and ray, and fires at the
+## cell most of them share, or sends the radar whose answer would tell them apart best.
+## Returns {} if no fleet fits what is known.
+func _deduce(has_radar: bool) -> Dictionary:
+	var hits := {}
+	for c in open_hits:
+		hits[id[c]] = true
+	var hot := hits.duplicate()  # where to look first: it speeds the walk up without changing its odds
+	hot.merge(hints)
+	var clues := rays.map(_clue)
+	var options := []  # per fleet slot: every placement still possible, and those through a hot cell
+	for length in fleet:
+		var free: Array = placements[length].filter(func(p):
+			var struck := 0
+			for c in p.cells:
+				if hits.has(c):
+					struck += 1
+				elif not _is_unknown(cells[c]):
+					return false
+			return struck < length)  # all hit would be sunk
+		if free.is_empty():
+			return {}
+		var through: Array = free.filter(func(p): return Array(p.cells).any(func(c): return hot.has(c)))
+		options.append([free, through])
+	while fleets.size() < CHAINS:
+		var fresh := _random_fleet(options)
+		if fresh.is_empty():
+			return {}
+		fleets.append(fresh)
+	var best := 1 << 30  # fewest unexplained clues seen
+	var seen := []
+	for turn in ROUNDS * CHAINS:
+		if turn >= CHAINS and seen.size() >= ENOUGH:
+			break
+		var f: Dictionary = fleets[turn % CHAINS]
+		var cost := _unexplained(f, hits, clues)
+		for i in STEPS:
+			var slot := rng.randi_range(0, fleet.size() - 1)
+			var free: Array = options[slot][0]
+			var through: Array = options[slot][1]
+			var guided := not through.is_empty() and rng.randf() < 0.5
+			var next: Dictionary = through[rng.randi_range(0, through.size() - 1)] if guided else free[rng.randi_range(0, free.size() - 1)]
+			var old: Dictionary = f.ships[slot]
+			if next != old and _clear(f.at, next, slot + 1):
+				_put(f, slot, next)
+				var now := _unexplained(f, hits, clues)
+				var odds := exp((cost - now) * STRICT)
+				if not through.is_empty():  # undo the bias of the guided picks
+					odds *= _pick_odds(old, hot, free, through) / _pick_odds(next, hot, free, through)
+				if odds >= 1.0 or rng.randf() < odds:
+					cost = now
+				else:
+					_put(f, slot, old)
+			if i % KEEP == 0 and cost <= best and (turn >= CHAINS or i > STEPS / 4):
+				if cost < best:
+					best = cost
+					seen.clear()
+				seen.append([f.at.duplicate(), f.ships.duplicate()])
+	if seen.is_empty():
+		return {}
+	var counts := PackedInt32Array()
+	counts.resize(cells.size())
+	for s in seen:
+		for p in s[1]:
+			for c in p.cells:
+				counts[c] += 1
+	for c in open_hits:  # finishing a ship tells more than its bare odds
+		for o in offsets:
+			var n := _add(c, o)
+			if id.has(n):
+				counts[id[n]] = int(counts[id[n]] * CHASE)
+	var target := -1
+	for c in cells.size():
+		var ties := int(hints.has(c))  # a tie goes to the cell a ray points at
+		if _is_unknown(cells[c]) and (target < 0 or counts[c] * 2 + ties > counts[target] * 2 + int(hints.has(target))):
+			target = c
+	if has_radar and hits.is_empty():
+		var line := _best_line(seen)
+		if line.bits >= radar_bits + 2.0 * minf(1.0, float(counts[target]) / seen.size()):
+			return {"weapon": "radar", "start": line.start, "dir": line.dir}
+	return {"weapon": "missile", "cell": cells[target]}
+
+
+func _random_fleet(options: Array) -> Dictionary:
+	for attempt in 40:
+		var f := {"ships": [], "at": PackedInt32Array()}
+		f.at.resize(cells.size())
+		for slot in fleet.size():
+			var free: Array = options[slot][0]
+			for i in 60:
+				var p: Dictionary = free[rng.randi_range(0, free.size() - 1)]
+				if _clear(f.at, p, 0):
+					f.ships.append(p)
+					for c in p.cells:
+						f.at[c] = slot + 1
+					break
+			if f.ships.size() <= slot:
+				break
+		if f.ships.size() == fleet.size():
+			return f
+	return {}
+
+
+func _pick_odds(p: Dictionary, hot: Dictionary, free: Array, through: Array) -> float:
+	for c in p.cells:
+		if hot.has(c):
+			return 0.5 / free.size() + 0.5 / through.size()
+	return 0.5 / free.size()
+
+
+## True if nothing but ship `me` lies on or around a placement.
+func _clear(at: PackedInt32Array, p: Dictionary, me: int) -> bool:
+	for c in p.halo:
+		if at[c] != 0 and at[c] != me:
 			return false
 	return true
+
+
+func _put(f: Dictionary, slot: int, p: Dictionary) -> void:
+	for c in f.ships[slot].cells:
+		f.at[c] = 0
+	for c in p.cells:
+		f.at[c] = slot + 1
+	f.ships[slot] = p
+
+
+## How many clues a fleet fails to explain: hits on nothing, ships on empty cells, rays leaving elsewhere.
+func _unexplained(f: Dictionary, hits: Dictionary, clues: Array) -> int:
+	var wrong := 0
+	for c in hits:
+		if f.at[c] == 0:
+			wrong += 1
+	for p in f.ships:
+		for c in p.cells:
+			if not hits.has(c) and not _is_unknown(cells[c]):
+				wrong += 1
+	for clue in clues:
+		if _trace(f.at, f.ships, clue[0], clue[1], clue[3]) != clue[2]:
+			wrong += 1
+			# Half way there if a hull lies where the ray points. Only fleets still wrong are ranked by
+			# this, so the ones that explain everything keep their true odds.
+			if clue[4] >= 0 and f.at[clue[4]] == 0:
+				wrong += 1
+	return wrong
+
+
+## A ray in numbers: [first cell, heading, answer, wrecks still flying: cell -> direction, hint].
+func _clue(ray: Dictionary) -> Array:
+	var flying := {}
+	for w in sunk_ships.slice(ray.fallen):
+		for k in w.length:
+			flying[id[_add(w.start, _scale(w.step, k))]] = steps.find(w.step)
+	return [id[ray.start], _heading(ray.dir), _answer(id[ray.exit], _heading(ray.exit_dir), ray.echo), flying, ray.get("hint", -1)]
+
+
+## What a radar tells: where it left, which way, and the steps if it came home.
+func _answer(exit: int, heading: int, echo: int) -> int:
+	return (exit * 16 + heading) * 1024 + mini(echo, 1023)
+
+
+func _trace(at: PackedInt32Array, ships: Array, cell: int, heading: int, flying: Dictionary) -> int:
+	var headings := dims.size() * 2
+	var first := cell
+	var h := heading
+	for i in Board.MAX_RAY_STEPS:
+		if at[cell] != 0:
+			h = turned[ships[at[cell] - 1].step][h]
+		elif flying.has(cell):
+			h = turned[flying[cell]][h]
+		var next := hop[cell * headings + h]
+		if next < 0:
+			return _answer(cell, h, i + 2 if cell == first and h == heading ^ 1 else 0)
+		cell = next
+	return -1
+
+
+## The radar whose answer splits the likely fleets best: {start, dir, bits}.
+func _best_line(seen: Array) -> Dictionary:
+	var best := {"bits": -1.0}
+	var sample := seen
+	if seen.size() > 40:
+		sample = range(40).map(func(i): return seen[i * seen.size() / 40])
+	var headings := dims.size() * 2
+	for c in cells.size():
+		for h in headings:
+			if hop[c * headings + (h ^ 1)] >= 0:
+				continue  # not on the edge this heading enters from
+			var answers := {}
+			for s in sample:
+				var a := _trace(s[0], s[1], c, h, {})
+				answers[a] = answers.get(a, 0) + 1
+			var bits := 0.0
+			for n in answers.values():
+				bits -= n / float(sample.size()) * log(n / float(sample.size())) / log(2)
+			if bits > best.bits:
+				best = {"start": cells[c], "dir": _heading_dir(h), "bits": bits}
+	return best
+
+
+func _heading(dir: PackedInt32Array) -> int:
+	for i in dir.size():
+		if dir[i] != 0:
+			return i * 2 + (1 if dir[i] < 0 else 0)
+	return -1
+
+
+func _heading_dir(h: int) -> PackedInt32Array:
+	var dir := PackedInt32Array()
+	dir.resize(dims.size())
+	dir[h / 2] = -1 if h % 2 else 1
+	return dir
 
 
 ## Plays alone against `board` until its fleet is sunk. Used by tests and the balancing tool.
@@ -205,32 +385,6 @@ static func play_solo(ai, board, radars: int, max_turns := 400) -> Dictionary:
 		else:
 			ai.observe_missile(move.cell, board.fire_missile(move.cell))
 	return {"turns": max_turns, "radars": radars - ammo.radar}
-
-
-## Best unscanned edge-to-edge line to probe, or {} if no line beats radar_ratio times the best cell.
-func _best_line(scores: Dictionary) -> Dictionary:
-	var best_cell := 0.0
-	for v in scores.values():
-		best_cell = max(best_cell, v)
-	var best_total := radar_ratio * best_cell
-	var best := {}
-	for axis in dims.size():
-		for start in cells:
-			if start[axis] != 0:
-				continue
-			var dir := _scale(steps[0], 0)
-			dir[axis] = 1
-			if scanned.has(_line_key(start, dir)):
-				continue
-			var total := 0.0
-			var c: PackedInt32Array = start
-			while _in_bounds(c):
-				total += scores.get(c, 0)
-				c = _add(c, dir)
-			if total > best_total:
-				best_total = total
-				best = {"weapon": "radar", "start": start, "dir": dir}
-	return best
 
 
 func _pick_best(scores: Dictionary) -> PackedInt32Array:
@@ -267,28 +421,3 @@ func _scale(v: PackedInt32Array, k: int) -> PackedInt32Array:
 	for i in out.size():
 		out[i] *= k
 	return out
-
-
-func _axis(v: PackedInt32Array) -> int:
-	for i in v.size():
-		if v[i] != 0:
-			return i
-	return -1
-
-
-## A line is the same whichever end the ray enters from.
-func _line_key(start: PackedInt32Array, dir: PackedInt32Array) -> PackedInt32Array:
-	var key := start.duplicate()
-	key[_axis(dir)] = -1
-	return key
-
-
-func _on_line(start: PackedInt32Array, dir: PackedInt32Array, c: PackedInt32Array) -> bool:
-	return _matches_except(c, start, _axis(dir))
-
-
-func _matches_except(a: PackedInt32Array, b: PackedInt32Array, axis: int) -> bool:
-	for i in a.size():
-		if i != axis and a[i] != b[i]:
-			return false
-	return true

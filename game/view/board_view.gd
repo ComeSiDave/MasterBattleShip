@@ -29,8 +29,9 @@ const MARKS := preload("res://assets/marks.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const BEAM_SPEED := 10.0  # cells per second
-const WAKE_TIME := 1.6  # seconds the clouds take to settle after the radar went by
-const PUFFS := 32  # same as in clouds.gdshader
+const WAKE_TIME := 1.1  # seconds a billow takes to swell, roll over and sink back
+## Billows of cloud: 16 frames across, one kind per row.
+const BILLOW := preload("res://assets/billow.png")
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. A second ship of the same length takes the next look.
@@ -55,6 +56,7 @@ var frame := _layer(FRAME)
 var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
+var wind := _layer(null)
 var rays: Array = []  # {in, out: Vector2i in the margin, n: number, echo: steps, path: cells}
 
 
@@ -62,6 +64,8 @@ func _init() -> void:
 	texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	wrecks.draw.connect(_draw_wrecks)
 	wrecks.clip_contents = true
+	wind.draw.connect(func(): rays.map(_draw_wake))
+	wind.clip_contents = true
 
 
 func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
@@ -80,9 +84,9 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 			beams[[board, ray.n]] = clock
 	_dress_board()
 	_tear_clouds()
-	_stir_clouds()
 	queue_redraw()
 	wrecks.queue_redraw()
+	wind.queue_redraw()
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -149,7 +153,7 @@ func _draw() -> void:
 		_draw_mark(ray)
 
 
-## Layers under the grid: frame, random land, what is below the clouds, clouds with holes on top.
+## Layers under the grid: frame, random land, what is below the clouds, clouds with holes, wind.
 func _layer(shader: Shader) -> ColorRect:
 	var layer := ColorRect.new()
 	layer.show_behind_parent = true
@@ -171,7 +175,7 @@ func _dress_board() -> void:
 	var cells := Vector2(board.dims[0], board.dims[1])
 	frame.size = custom_minimum_size
 	frame.material.set_shader_parameter("cells", cells + Vector2.ONE * 2)
-	for layer in [land, wrecks, clouds]:
+	for layer in [land, wrecks, clouds, wind]:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
 	var sheet := Vector2.ONE * SKY_CELLS * CELL
@@ -248,11 +252,10 @@ func _process(delta: float) -> void:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
 	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
-	if flying:
-		_stir_clouds()
 	if falling or flying or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
+		wind.queue_redraw()
 
 
 ## Where and how to draw a ship: {texture, size, middle, angle}.
@@ -368,31 +371,32 @@ func _ray_color(ray: Dictionary) -> Color:
 	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 
 
-## The radar is never drawn: it is a gust that drags the clouds along its path. Where a hull turns it
-## they pile up, then follow the new direction. Each puff is (x, y in cells, drag).
-func _stir_clouds() -> void:
-	var puffs := PackedVector4Array()
-	for ray in rays:
-		var start: float = beams[[board, ray.n]]
-		for i in ray.path.size():
-			var at := Vector2(ray.path[i][0], ray.path[i][1]) + Vector2.ONE * 0.5
-			var into: Vector2 = _inward(ray["in"]) if i == 0 else at - Vector2(ray.path[i - 1][0], ray.path[i - 1][1]) - Vector2.ONE * 0.5
-			var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else Vector2(ray.path[i + 1][0], ray.path[i + 1][1]) + Vector2.ONE * 0.5 - at
-			var hit := into != away
-			for half in 2:
-				var t: float = clock - start - (i + 0.5 + half * 0.5) / BEAM_SPEED
-				if t <= 0.0 or t >= WAKE_TIME:
-					continue
-				var gust := smoothstep(0.0, 0.12, t) * exp(-t * 2.4) * cos(t * 3.2) * 0.34
-				var bump := hit and half == 0
-				var p := at + away * half * 0.5
-				var drag := (into.lerp(away, smoothstep(0.05, 0.35, t)) * 1.7 if bump else away) * gust
-				puffs.append(Vector4(p.x, p.y, drag.x, drag.y))
-	if puffs.size() > PUFFS:
-		puffs = puffs.slice(puffs.size() - PUFFS)
-	clouds.material.set_shader_parameter("puff_count", puffs.size())
-	puffs.resize(PUFFS)
-	clouds.material.set_shader_parameter("puffs", puffs)
+## The radar is never drawn: it is a gust that throws up billows of cloud along its path, and they roll
+## away with the wind. Where a hull turns it the burst is bigger. There is nothing to stir over a hole.
+func _draw_wake(ray: Dictionary) -> void:
+	if _beam_age(ray) >= WAKE_TIME:
+		return
+	var side := BILLOW.get_width() / 16.0
+	for i in ray.path.size():
+		if board.shots.has(ray.path[i]):
+			continue
+		var at := _center(ray.path[i])
+		var into: Vector2 = _inward(ray["in"]) if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
+		var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
+		for k in (4 if into != away else 1):
+			var t: float = (clock - beams[[board, ray.n]] - (i + 0.5 + k * (0.15 if into != away else 0.5)) / BEAM_SPEED) / WAKE_TIME
+			if t < 0.0 or t >= 1.0:
+				continue
+			var salt: int = i * 5 + k * 3
+			var drift := away * (0.8 * sqrt(t) - 0.3)
+			var zoom := 1.15
+			if into != away:  # thrown back from the hull, all around
+				drift = (away - into).normalized().rotated((k - 1.5) * 1.1) * (0.15 + 0.75 * sqrt(t))
+				zoom = 1.3
+			else:
+				drift += away.orthogonal() * (0.16 if salt % 2 else -0.16) * (1.0 + t)
+			var size := Vector2.ONE * 1.6 * cell_size * zoom
+			wind.draw_texture_rect_region(BILLOW, Rect2(at - wind.position + drift * cell_size - size / 2, size), Rect2(Vector2(int(t * 16), salt % 4) * side, Vector2.ONE * side))
 
 
 ## What a ray leaves on the frame. It came home: a brass hook with the steps there and back.

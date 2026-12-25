@@ -43,6 +43,12 @@ var overlay := Button.new()
 
 func _ready() -> void:
 	theme = _theme()
+	var paper := ColorRect.new()
+	paper.material = ShaderMaterial.new()
+	paper.material.shader = preload("res://view/paper.gdshader")
+	paper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	paper.resized.connect(func(): paper.material.set_shader_parameter("area", paper.size))
+	add_child(paper)
 	var root := VBoxContainer.new()
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -288,10 +294,10 @@ func _mark(ray: Dictionary, n: int) -> Dictionary:
 	return {"in": _v(ray.start) - _v(ray.dir), "out": _v(ray.exit) + _v(ray.exit_dir), "n": n, "echo": ray.echo, "path": ray.path}
 
 
-## Cream text and dark ink buttons on the petrol background (project setting).
+## Ink text and dark ink buttons on map paper.
 func _theme() -> Theme:
 	var t := Theme.new()
-	t.set_color("font_color", "Label", BoardView.CREAM)
+	t.set_color("font_color", "Label", BoardView.INK)
 	for type in ["Button", "OptionButton"]:
 		for state in ["normal", "hover", "pressed", "disabled"]:
 			var box := StyleBoxFlat.new()

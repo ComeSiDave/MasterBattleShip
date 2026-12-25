@@ -13,13 +13,18 @@ func _cell(x: int, y: int) -> PackedInt32Array:
 
 func test_hunt_targets_neighbours_of_a_hit() -> void:
 	var ai := AI.new(SIZE, FLEET, 1)
+	ai.rng.seed = 1
 	ai.observe_missile(_cell(5, 5), "hit")
-	var c: PackedInt32Array = ai.choose({}).cell
-	expect(abs(c[0] - 5) <= 1 and abs(c[1] - 5) <= 1, "fires next to the hit")
+	var near := 0
+	for i in 20:
+		var c: PackedInt32Array = ai.choose({}).cell
+		near += int(abs(c[0] - 5) <= 1 and abs(c[1] - 5) <= 1)
+	expect(near >= 15, "nearly always fires next to the hit (%d of 20)" % near)
 
 
 func test_target_extends_a_line() -> void:
 	var ai := AI.new(SIZE, FLEET, 1)
+	ai.rng.seed = 1
 	ai.observe_missile(_cell(5, 5), "hit")
 	ai.observe_missile(_cell(6, 6), "hit")
 	var c: PackedInt32Array = ai.choose({}).cell
@@ -28,6 +33,7 @@ func test_target_extends_a_line() -> void:
 
 func test_never_fires_next_to_a_sunk_ship() -> void:
 	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
 	ai.observe_missile(_cell(0, 0), "hit")
 	ai.observe_missile(_cell(1, 0), "sunk")
 	expect(not ai.fleet.has(2), "the 2-cell ship leaves the remaining fleet")
@@ -38,13 +44,16 @@ func test_never_fires_next_to_a_sunk_ship() -> void:
 
 func test_straight_ray_clears_its_line() -> void:
 	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
 	ai.observe_ray(_cell(0, 3), _cell(1, 0), _cell(9, 3), _cell(1, 0))
-	expect(ai.empty.has(_cell(5, 3)), "the whole row is known empty")
+	for i in 5:
+		expect(ai.choose({}).cell[1] != 3, "does not waste a missile on the crossed row")
 
 
 func test_turned_ray_points_at_the_mirror() -> void:
 	# The user's example: from the bottom of column B, out on row 5 right side.
 	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
 	ai.observe_ray(_cell(1, 9), _cell(0, -1), _cell(9, 4), _cell(1, 0))
 	expect(ai.choose({"radar": 0}).cell == _cell(1, 4), "fires at B5")
 
@@ -66,6 +75,7 @@ func test_deductive_ai_beats_random() -> void:
 
 func test_wrecks_are_remembered_for_ray_replay() -> void:
 	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
 	ai.observe_missile(_cell(3, 4), "hit")
 	ai.observe_missile(_cell(2, 5), "sunk")
 	expect(ai.sunk_ships.size() == 1, "one wreck recorded")
@@ -77,5 +87,17 @@ func test_wrecks_are_remembered_for_ray_replay() -> void:
 
 func test_echo_points_at_the_wall() -> void:
 	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
 	ai.observe_ray(_cell(0, 3), _cell(1, 0), _cell(0, 3), _cell(-1, 0), 8)
 	expect(ai.choose({"radar": 0}).cell == _cell(3, 3), "8 steps there and back: the ship is on the 4th cell")
+
+
+func test_deduction_joins_hits_and_echo() -> void:
+	# A hit at D4 and a ray that came home from it: the ship lies across the ray's way or along it, never diagonal.
+	var ai := AI.new(SIZE, FLEET, 2)
+	ai.rng.seed = 1
+	ai.observe_ray(_cell(0, 3), _cell(1, 0), _cell(0, 3), _cell(-1, 0), 8)
+	ai.observe_missile(_cell(3, 3), "hit")
+	for i in 5:
+		var c: PackedInt32Array = ai.choose({}).cell
+		expect((c[0] == 3) != (c[1] == 3) and c[0] >= 3, "follows the hull, not a diagonal")

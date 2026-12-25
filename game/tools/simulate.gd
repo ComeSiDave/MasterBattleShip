@@ -9,7 +9,7 @@ const Board := preload("res://core/board.gd")
 
 const GAMES := 20
 const RADARS := 8
-const RATIOS := [3.0, 5.0]
+const BITS := [1.2, 2.0]
 # E0: grid size and dimensions. E0b: fewer ships on the same grid vs the same fleet on a bigger grid.
 const SETUPS := [
 	{"name": "classica 10x10 (17%)", "size": [10, 10], "fleet": [5, 4, 3, 3, 2]},
@@ -26,14 +26,14 @@ func _init() -> void:
 	for setup in SETUPS:
 		var base := _run(setup, 0, 0.0)
 		print("%s | senza radar: %.1f turni" % [setup.name, base.turns])
-		for ratio in RATIOS:
-			var r := _run(setup, RADARS, ratio)
+		for bits in BITS:
+			var r := _run(setup, RADARS, bits)
 			var value: float = (base.turns - r.turns) / r.radars if r.radars > 0 else 0.0
-			print("  soglia %.0f: %.1f turni, %.1f radar usati, valore %.2f turni/radar" % [ratio, r.turns, r.radars, value])
+			print("  soglia %.1f bit: %.1f turni, %.1f radar usati, valore %.2f turni/radar" % [bits, r.turns, r.radars, value])
 	quit()
 
 
-func _run(setup: Dictionary, radars: int, ratio: float) -> Dictionary:
+func _run(setup: Dictionary, radars: int, bits: float) -> Dictionary:
 	var turns := 0.0
 	var used := 0.0
 	for game in GAMES:
@@ -44,7 +44,7 @@ func _run(setup: Dictionary, radars: int, ratio: float) -> Dictionary:
 		board.place_random_fleet(setup.fleet, rng)
 		var ai := AI.new(size, setup.fleet, 2)
 		ai.rng.seed = game
-		ai.radar_ratio = ratio
+		ai.radar_bits = bits
 		var result: Dictionary = AI.play_solo(ai, board, radars)
 		turns += result.turns
 		used += result.radars
