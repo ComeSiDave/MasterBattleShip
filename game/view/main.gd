@@ -11,7 +11,8 @@ const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale \\", "diagona
 
 const LANDSCAPE := Vector2i(1152, 648)
 const PORTRAIT := Vector2i(440, 790)  # one full board across; the height left over goes to the own board
-const PORTRAIT_USED := 640  # height of everything but the own board, in portrait
+const PORTRAIT_USED := 534  # height of everything but the own board, in portrait
+const OWN_MAX := 26  # leaves room for the texts beside the own board
 
 enum Phase { PLACE, PLAY, OVER }
 
@@ -26,6 +27,10 @@ var own_view := BoardView.new()
 var target_box: Control
 var target_title := Label.new()
 var own_title := Label.new()
+var own_box: BoxContainer
+var own_side: BoxContainer
+var bar: Control
+var restart_button := Button.new()
 var status := Label.new()
 var ammo_label := Label.new()
 var boards := BoxContainer.new()
@@ -43,7 +48,7 @@ func _ready() -> void:
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(root)
 
-	var bar := _row(root)
+	bar = _row(root)
 	_button(bar, "Contro IA", _new_game.bind(true))
 	for level in ["IA facile", "IA media", "IA difficile"]:
 		ai_level.add_item(level)
@@ -69,7 +74,16 @@ func _ready() -> void:
 	boards.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(boards)
 	target_box = _titled(boards, target_title, target_view)
-	_titled(boards, own_title, own_view)
+	own_box = _titled(boards, own_title, own_view)
+	own_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	own_side = VBoxContainer.new()
+	own_side.alignment = BoxContainer.ALIGNMENT_CENTER
+	own_box.add_child(own_side)
+	own_box.move_child(own_side, 0)
+	own_title.reparent(own_side)
+	restart_button.text = "Nuova partita"
+	restart_button.pressed.connect(func(): _new_game(players[1].ai != null))
+	own_side.add_child(restart_button)
 
 	target_view.cell_pressed.connect(func(cell): _human_move(_fire_missile.bind(cell)))
 	target_view.edge_pressed.connect(func(start, dir): _human_move(_fire_radar.bind(start, dir)))
@@ -215,11 +229,19 @@ func _layout() -> void:
 	_refresh()
 
 
-## The own board shrinks only while playing in portrait: there it is just for watching.
-func _own_cell_size() -> int:
-	if not boards.vertical or phase == Phase.PLACE:
-		return BoardView.CELL
-	return clampi(int(get_viewport_rect().size.y - PORTRAIT_USED) / 12, 11, 24)
+## Playing in portrait, the own board is just for watching: it shrinks to the height left over,
+## and title, ammo and restart move beside it to leave it as much height as possible.
+func _arrange_own() -> void:
+	var beside := boards.vertical and phase != Phase.PLACE
+	own_view.cell_size = clampi(int(get_viewport_rect().size.y - PORTRAIT_USED) / 12, 11, OWN_MAX) if beside else BoardView.CELL
+	own_box.vertical = not beside
+	bar.visible = not beside
+	restart_button.visible = beside
+	own_title.custom_minimum_size.x = PORTRAIT.x - 12 * own_view.cell_size - 12 if beside else 12 * BoardView.CELL
+	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ammo_label.reparent(own_side if beside else bar)
+	if beside:
+		own_side.move_child(ammo_label, 1)
 
 
 ## The side whose screen we are showing: always the human against the AI.
@@ -230,7 +252,7 @@ func _viewer() -> int:
 func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
-	own_view.cell_size = _own_cell_size()
+	_arrange_own()
 	target_box.visible = not placing_phase
 	if placing_phase:
 		var board = m.sides[placing].board
@@ -249,7 +271,7 @@ func _refresh() -> void:
 	own_view.setup(me.board, _marks(1 - v), true)
 	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % players[1 - v].name
 	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
-	ammo_label.text = "  Missili: %d · Radar: %d" % [me.ammo.missile, me.ammo.radar]
+	ammo_label.text = ("Missili: %d\nRadar: %d" if not own_box.vertical else "  Missili: %d · Radar: %d") % [me.ammo.missile, me.ammo.radar]
 	target_view.queue_redraw()
 	own_view.queue_redraw()
 
@@ -296,8 +318,9 @@ func _button(parent: Control, text: String, on_press: Callable) -> void:
 	parent.add_child(b)
 
 
-func _titled(parent: Control, label: Label, view: Control) -> Control:
-	var box := VBoxContainer.new()
+func _titled(parent: Control, label: Label, view: Control) -> BoxContainer:
+	var box := BoxContainer.new()
+	box.vertical = true
 	label.custom_minimum_size.x = 12 * BoardView.CELL
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER

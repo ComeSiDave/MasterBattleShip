@@ -15,16 +15,22 @@ const CLOUDS := preload("res://view/clouds.gdshader")
 const LAND_PX := 128  # side of the random height map
 const TEAR_PX := 8  # resolution of the cloud holes, per cell
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
-const FALL_TIME := 1.6  # seconds from the last hit to the smoking wreck
-const PIERCE := 0.4  # moments of the fall, 0..1: through the clouds, then on the ground
-const IMPACT := 0.75
-## Ship art by length: [straight, diagonal]. A second ship of the same length takes the next look.
+const FALL_TIME := 2.4  # seconds from the last hit until the explosions on the ground are over
+const PIERCE := 0.3  # moments of the fall, 0..1: through the clouds, then on the ground
+const IMPACT := 0.5
+## Flip-books: [sheet, frames across, frames, frames per second, cells wide].
+const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
+const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
+const SCORCH := preload("res://assets/scorch.png")
+## Every ship is drawn once per direction, so the light always comes from the top left.
+const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
+## Ship art by length, one texture per pose. A second ship of the same length takes the next look.
 const SHIPS := {
-	2: [[preload("res://assets/ship_bal.png"), preload("res://assets/ship_bal_diag.png")]],
-	3: [[preload("res://assets/ship_man.png"), preload("res://assets/ship_man_diag.png")],
-		[preload("res://assets/ship_wha.png"), preload("res://assets/ship_wha_diag.png")]],
-	4: [[preload("res://assets/ship_ves.png"), preload("res://assets/ship_ves_diag.png")]],
-	5: [[preload("res://assets/ship_zep.png"), preload("res://assets/ship_zep_diag.png")]],
+	2: [[preload("res://assets/ship_bal_0.png"), preload("res://assets/ship_bal_1.png"), preload("res://assets/ship_bal_2.png"), preload("res://assets/ship_bal_3.png")]],
+	3: [[preload("res://assets/ship_man_0.png"), preload("res://assets/ship_man_1.png"), preload("res://assets/ship_man_2.png"), preload("res://assets/ship_man_3.png")],
+		[preload("res://assets/ship_wha_0.png"), preload("res://assets/ship_wha_1.png"), preload("res://assets/ship_wha_2.png"), preload("res://assets/ship_wha_3.png")]],
+	4: [[preload("res://assets/ship_ves_0.png"), preload("res://assets/ship_ves_1.png"), preload("res://assets/ship_ves_2.png"), preload("res://assets/ship_ves_3.png")]],
+	5: [[preload("res://assets/ship_zep_0.png"), preload("res://assets/ship_zep_1.png"), preload("res://assets/ship_zep_2.png"), preload("res://assets/ship_zep_3.png")]],
 }
 const RAY_COLORS := [Color("ffd60a"), Color("4cc9f0"), Color("f72585"), Color("80ed99"), Color("ff9f1c"), Color("b388ff"), Color("ff595e"), Color("2ec4b6")]
 
@@ -32,6 +38,8 @@ var board
 var cell_size := CELL
 var show_ships := false
 var falls := {}  # sunk ship -> progress of its fall, 0..1
+var booms := {}  # [board, hit cell] -> clock when this view first showed it
+var clock := 0.0
 var torn_key := []
 var land := _layer(LAND)
 var wrecks := _layer(null)
@@ -53,6 +61,9 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	for ship in board.ships:
 		if ship.is_sunk() and not falls.has(ship):
 			falls[ship] = 0.0
+	for cell in board.shots:
+		if board.shots[cell] == "hit" and not booms.has([board, cell]):
+			booms[[board, cell]] = clock
 	_dress_board()
 	_tear_clouds()
 	queue_redraw()
@@ -102,9 +113,17 @@ func _draw() -> void:
 				fallen[cell] = true
 		elif show_ships or ship.is_sunk():
 			_draw_ship(ship, falls.get(ship, 0.0) / PIERCE)
-	for cell in board.shots:
-		if board.shots[cell] == "hit" and not fallen.has(cell):
-			_draw_hit(cell)
+	var hits: Array = board.shots.keys().filter(func(c): return board.shots[c] == "hit" and not fallen.has(c))
+	for cell in hits:
+		if clock - booms[[board, cell]] > 0.3:
+			draw_texture_rect(SCORCH, _rect(Vector2i(cell[0], cell[1])).grow(cell_size * 0.12), false)
+	for cell in hits:
+		if clock - booms[[board, cell]] > 0.3:
+			_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 1.25)
+	for cell in hits:
+		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
+		if frame < BOOM[2]:
+			_draw_book(self, BOOM, frame, _center(cell))
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
 	for ray in rays:
@@ -210,13 +229,16 @@ func _tear_clouds() -> void:
 
 
 func _process(delta: float) -> void:
-	var moving := false
+	var before := int(clock * BOOM[3])
+	clock += delta
+	var falling := false
 	for ship in falls:
 		if falls[ship] < 1.0:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
-			moving = true
-	if moving:
+			falling = true
+	if falling:
 		_tear_clouds()
+	if falling or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -233,7 +255,7 @@ func _pose(ship) -> Dictionary:
 			look += 1
 	var looks: Array = SHIPS[clampi(n, 2, 5)]  # ponytail: other lengths stretch the closest art
 	return {
-		"texture": looks[look % looks.size()][1 if step.length() > 1.1 else 0],
+		"texture": looks[look % looks.size()][maxi(0, POSES.find(step))],
 		"size": Vector2(n * step.length(), SPRITE) * cell_size,
 		"middle": (_center(ship.cells[0]) + _center(ship.cells[n - 1])) / 2,
 		"angle": step.angle(),
@@ -265,8 +287,8 @@ func _draw_wrecks() -> void:
 		var size: Vector2 = pose.size * zoom
 		var sheet: Vector2 = pose.texture.get_size()
 		if down:
-			wrecks.draw_set_transform(middle, pose.angle, Vector2(size.x * 0.54, size.y * 0.52))
-			wrecks.draw_circle(Vector2.ZERO, 1, Color(0.1, 0.12, 0.1, 0.4))
+			wrecks.draw_set_transform(middle, pose.angle)
+			wrecks.draw_texture_rect(SCORCH, Rect2(-size * Vector2(0.65, 0.85), size * Vector2(1.3, 1.7)), false)
 		for half in 2:  # stern, bow
 			var bend := (0.16 if half == 0 else -0.13) if down else 0.0
 			wrecks.draw_set_transform(middle, pose.angle + bend)
@@ -275,24 +297,26 @@ func _draw_wrecks() -> void:
 		wrecks.draw_set_transform(Vector2.ZERO)
 		if not down:
 			continue
-		for i in 4:  # smoke drifting from the break
-			var c: Vector2 = middle + Vector2(0.1 + 0.13 * i, -0.06 - 0.1 * i) * cell_size
-			wrecks.draw_circle(c, cell_size * (0.09 + 0.025 * i), INK)
-			wrecks.draw_circle(c, cell_size * (0.065 + 0.025 * i), Color(0.55, 0.56, 0.53))
-		var flash := 1.0 - (t - IMPACT) / (1.0 - IMPACT)
-		if flash > 0.0:
-			wrecks.draw_circle(middle, pose.size.x * 0.5 * (1.1 - flash * 0.6), Color(1, 0.62, 0.25, flash * 0.8))
+		var n: int = ship.cells.size()
+		var along: Vector2 = Vector2.from_angle(pose.angle) * size.x / n
+		_draw_fire(wrecks, middle, n, 0.8)
+		for i in n:  # the hull blows up piece by piece
+			var frame := int((t - IMPACT) * FALL_TIME * BOOM[3]) - i
+			if frame >= 0 and frame < BOOM[2]:
+				_draw_book(wrecks, BOOM, frame, middle + along * (i - (n - 1) / 2.0), 0.8)
 
 
-## Burst on a ship that still flies.
-func _draw_hit(cell: PackedInt32Array) -> void:
-	var c := _center(cell)
-	var star := PackedVector2Array()
-	for i in 17:
-		star.append(c + Vector2.from_angle(i * PI / 8) * cell_size * (0.44 if i % 2 == 0 else 0.22))
-	draw_colored_polygon(star.slice(0, 16), Color("ff5a36"))
-	draw_polyline(star, INK, maxf(1, cell_size * 0.05), true)
-	draw_circle(c, cell_size * 0.13, Color("ffe08a"), true, -1, true)
+## One frame of a flip-book centred on a point.
+func _draw_book(on: CanvasItem, book: Array, frame: int, c: Vector2, zoom := 1.0) -> void:
+	var side: float = book[0].get_width() / book[1]
+	var size: float = book[4] * cell_size * zoom
+	on.draw_texture_rect_region(book[0], Rect2(c - Vector2.ONE * size / 2, Vector2.ONE * size),
+		Rect2(Vector2(frame % book[1], frame / book[1]) * side, Vector2.ONE * side))
+
+
+## Endless fire and smoke; `salt` keeps neighbouring fires out of step.
+func _draw_fire(on: CanvasItem, c: Vector2, salt: int, zoom := 1.0) -> void:
+	_draw_book(on, FIRE, (int(clock * FIRE[3]) + salt * 7) % FIRE[2], c, zoom)
 
 
 ## White corners around the last missile.

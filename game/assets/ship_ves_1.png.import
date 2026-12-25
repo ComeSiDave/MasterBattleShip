@@ -2,22 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cdmbhrjqipkkx"
-path="res://.godot/imported/ship_zep.png-ae0afbc26b2389199068f5cbe039d51a.ctex"
+uid="uid://djo8m0tr0aqeb"
+path="res://.godot/imported/ship_ves_1.png-851988c2368f4615d45cd0f8cf9a666c.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ship_zep.png"
-dest_files=["res://.godot/imported/ship_zep.png-ae0afbc26b2389199068f5cbe039d51a.ctex"]
+source_file="res://assets/ship_ves_1.png"
+dest_files=["res://.godot/imported/ship_ves_1.png-851988c2368f4615d45cd0f8cf9a666c.ctex"]
 
 [params]
 
-compress/mode=0
+compress/mode=1
 compress/high_quality=false
-compress/lossy_quality=0.7
+compress/lossy_quality=0.85
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
