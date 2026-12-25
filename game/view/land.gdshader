@@ -1,35 +1,63 @@
 shader_type canvas_item;
-// Random land seen from very high, drawn like an old engraved map: ruled sea, inked coast, hatched mountains.
+// Land far below, made up on the spot from noise and different in every match: sea with engraved waterlines,
+// beaches, woods, rivers, mountains with snow. Worked out only where a hole lets it be seen.
 
-uniform sampler2D land : filter_linear, repeat_disable;  // r: coast level, g: mountains, b: river
-uniform vec2 area = vec2(360.0);  // size in canvas units, so strokes keep the same pitch at every size
+uniform sampler2D tear : filter_linear, repeat_disable, hint_default_white;  // distance from a hole, in cells
+uniform vec2 cells = vec2(10.0);
+uniform vec2 origin = vec2(0.0);  // which piece of the world is below, in cells
 
-float ruled(vec2 p, float angle, float bend, float dark) {
-	float line = abs(fract((p.x * sin(angle) + p.y * cos(angle) + bend) / 2.9) - 0.5) * 2.0;
-	return clamp((dark - line) * 2.4 + 0.5, 0.0, 1.0);
+vec2 hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.xx + q.yz) * q.zy) * 2.0 - 1.0;
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	vec2 u = f * f * (3.0 - 2.0 * f);
+	return mix(mix(dot(hash(i), f), dot(hash(i + vec2(1.0, 0.0)), f - vec2(1.0, 0.0)), u.x),
+			mix(dot(hash(i + vec2(0.0, 1.0)), f - vec2(0.0, 1.0)), dot(hash(i + vec2(1.0)), f - vec2(1.0)), u.x), u.y);
+}
+
+float hills(vec2 p) {
+	return noise(p) + 0.5 * noise(p * 2.1 + 5.0) + 0.25 * noise(p * 4.3 + 11.0) + 0.12 * noise(p * 8.7 + 3.0);
+}
+
+// Below 0 it is sea, around 1 a snowy peak.
+float height(vec2 p) {
+	float coast = hills(p * 0.33) * 1.3 + 0.16;
+	float ridge = max(0.0, 1.0 - abs(hills(p * 0.62 + 40.0)) * 3.2);
+	return coast * 0.55 + ridge * ridge * 0.85 * smoothstep(0.02, 0.35, coast) + 0.05 * noise(p * 9.0);
 }
 
 void fragment() {
-	vec2 p = UV * area;
-	vec3 m = texture(land, UV).rgb;
-	vec2 e = vec2(1.2 / 128.0, 0.0);
-	float east = texture(land, UV + e.xy).g - texture(land, UV - e.xy).g;
-	float south = texture(land, UV + e.yx).g - texture(land, UV - e.yx).g;
-	float shade = clamp(0.5 + (east + south) * -3.2, 0.0, 1.0);  // light from the top left
-	vec3 ink = vec3(0.08, 0.20, 0.22);
+	COLOR = vec4(0.12, 0.33, 0.40, 1.0);
+	if (texture(tear, UV).r < 0.56) {
+		vec2 p = UV * cells + origin;
+		float h = height(p);
+		// Slope from the neighbouring pixels: two heights less to work out. Only the rim gets it wrong, under the puffs.
+		vec2 slope = vec2(dFdx(h) / dFdx(p.x), dFdy(h) / dFdy(p.y));
+		float lit = clamp(0.62 + dot(slope, vec2(0.62, 0.78)) * 0.55, 0.0, 1.25);  // light from the top left
+		vec3 ink = vec3(0.06, 0.17, 0.20);
 
-	vec3 sea = mix(vec3(0.13, 0.36, 0.43), vec3(0.24, 0.50, 0.54), smoothstep(-0.35, 0.0, m.r));
-	sea = mix(sea, ink, 0.45 * ruled(p, 0.0, 0.0, 0.34));
-	vec3 ground = mix(vec3(0.60, 0.62, 0.38), vec3(0.72, 0.56, 0.33), smoothstep(0.08, 0.5, m.g));
-	ground = mix(ground, vec3(0.88, 0.82, 0.68), smoothstep(0.62, 0.95, m.g));
-	ground *= mix(0.72, 1.12, 1.0 - shade);
-	float relief = smoothstep(0.05, 0.25, m.g);
-	ground = mix(ground, ink, 0.7 * relief * ruled(p, 0.5, m.g * 26.0, (shade - 0.42) * 1.7));
-	float bed = abs(m.b) / max(fwidth(m.b), 0.0001);
-	ground = mix(ground, vec3(0.16, 0.40, 0.47), (1.0 - smoothstep(1.0, 2.2, bed)) * (1.0 - relief));
+		vec3 sea = mix(vec3(0.05, 0.22, 0.31), vec3(0.27, 0.56, 0.57), smoothstep(-0.32, 0.0, h));
+		float rings = abs(fract(sqrt(max(-h, 0.0)) * 14.0) - 0.5) * 2.0;  // waterlines along the coast
+		sea = mix(sea, vec3(0.62, 0.80, 0.76), 0.5 * smoothstep(0.62, 0.95, rings) * smoothstep(-0.13, 0.0, h));
 
-	float coast = m.r / max(fwidth(m.r), 0.0001);
-	vec3 color = mix(sea, ground, clamp(coast + 0.5, 0.0, 1.0));
-	color = mix(color, ink, 0.85 * (1.0 - smoothstep(0.6, 1.8, abs(coast))));
-	COLOR = vec4(color, 1.0);
+		vec3 ground = mix(vec3(0.50, 0.58, 0.33), vec3(0.70, 0.62, 0.38), smoothstep(-0.2, 0.3, noise(p * 1.3 + 20.0)));
+		float trees = smoothstep(0.0, 0.08, noise(p * 1.7 + 60.0) + 0.35 * noise(p * 7.0));
+		float crowns = 0.5 + 0.9 * noise(p * 26.0);
+		ground = mix(ground, mix(vec3(0.13, 0.27, 0.20), vec3(0.33, 0.47, 0.27), crowns), trees * (1.0 - smoothstep(0.3, 0.42, h)));
+		ground = mix(ground, vec3(0.55, 0.46, 0.37), smoothstep(0.34, 0.52, h + 0.1 * noise(p * 12.0)));
+		ground = mix(ground, vec3(0.96, 0.96, 0.92), smoothstep(0.62, 0.72, h + 0.12 * noise(p * 10.0)));
+		float river = abs(noise(p * 0.8 + 90.0) + 0.2 * noise(p * 3.0));
+		ground = mix(ground, vec3(0.20, 0.45, 0.52), (1.0 - smoothstep(0.012, 0.028, river)) * (1.0 - smoothstep(0.2, 0.32, h)));
+		ground *= 0.45 + 0.8 * lit;
+		ground = mix(vec3(0.90, 0.82, 0.60), ground, smoothstep(0.004, 0.03, h));  // beach
+
+		vec3 color = mix(sea, ground, smoothstep(-0.003, 0.003, h));
+		color = mix(color, ink, 0.6 * (1.0 - smoothstep(0.002, 0.007, abs(h))));
+		COLOR.rgb = mix(color, vec3(0.50, 0.70, 0.76), 0.14);  // the air in between
+	}
 }

@@ -1,31 +1,16 @@
 shader_type canvas_item;
-// The cloud deck (cloud_deck.gd), transparent where `tear` says a missile or a falling ship went through.
+// Shows the cloud deck (cloud_deck.gd). Chinks between the puffs are filled with shade, except in the holes
+// that missiles and falling ships leave: there the land shows, with the shadow of the clouds on it.
 
-uniform sampler2D sheet : filter_linear, repeat_disable;
+uniform sampler2D sheet : filter_linear, repeat_disable;  // colours already multiplied by alpha
 uniform sampler2D tear : filter_linear, repeat_disable, hint_default_white;  // distance from a hole, in cells
-uniform float salt = 0.0;  // so every board tears differently
 uniform vec2 cells = vec2(10.0);
 
-float hash(vec2 p) {
-	return fract(sin(dot(p, vec2(41.3, 289.1))) * 9871.7);
-}
-
-float noise(vec2 p) {
-	vec2 i = floor(p);
-	vec2 f = smoothstep(0.0, 1.0, fract(p));
-	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5;
-}
-
 void fragment() {
-	vec2 p = UV * cells;
-	float ragged = noise(p * 4.0 + salt) * 0.13 + noise(p * 11.0) * 0.05;
-	float d = texture(tear, UV).r + ragged;
-	float soft = fwidth(p.x) * 0.8;
-	vec3 color = texture(sheet, UV).rgb;
-	color = mix(color, vec3(0.95, 0.98, 0.93), 1.0 - smoothstep(0.43, 0.53, d));  // torn, puffed up lip
-	color = mix(color, vec3(0.05, 0.17, 0.20), 1.0 - smoothstep(0.40, 0.40 + soft, d));  // inked edge
-	float cloud = smoothstep(0.37 - soft, 0.37, d);
-	// Below the clouds: their shadow falls on the land from the top left.
-	float over = texture(tear, UV - vec2(0.13, 0.17) / cells).r + ragged;
-	COLOR = vec4(mix(vec3(0.03, 0.12, 0.15), color, cloud), max(cloud, 0.08 + 0.5 * smoothstep(0.22, 0.42, over)));
+	vec4 puffs = texture(sheet, UV);
+	float hole = 1.0 - smoothstep(0.46, 0.54, texture(tear, UV).r);
+	float cast = 0.5 * texture(sheet, UV - vec2(0.1, 0.14) / cells).a + 0.3 * texture(sheet, UV - vec2(0.05, 0.07) / cells).a;
+	vec4 below = mix(vec4(0.33, 0.56, 0.63, 1.0), vec4(0.02, 0.09, 0.12, cast), hole);
+	float alpha = puffs.a + (1.0 - puffs.a) * below.a;
+	COLOR = vec4((puffs.rgb + (1.0 - puffs.a) * below.a * below.rgb) / max(alpha, 0.001), alpha);
 }
