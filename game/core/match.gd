@@ -53,6 +53,19 @@ func arsenal(side: int) -> Dictionary:
 	return out
 
 
+## Why the loser lost: "sunk" (whole fleet), "disarmed" (no missile ship afloat) or "dry" (missile ships with no shots). "" while the match is on.
+func defeat() -> String:
+	if not is_over():
+		return ""
+	var board = sides[1 - winner].board
+	if board.all_sunk():
+		return "sunk"
+	for i in board.ships.size():
+		if rules.weapons[i] == "missile" and not board.ships[i].is_sunk():
+			return "dry"
+	return "disarmed"
+
+
 ## Applies a command dictionary. Returns the event it produced, or {} if it was refused.
 func apply(c: Dictionary) -> Dictionary:
 	var side := int(c.get("side", 0))  # JSON gives floats back

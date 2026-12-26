@@ -14,7 +14,11 @@ const PORTRAIT := Vector2i(440, 790)  # one full board across; the height left o
 const PORTRAIT_USED := 534  # height of everything but the own board, in portrait
 const OWN_MAX := 26  # leaves room for the texts beside the own board
 
-enum Phase { PLACE, PLAY, OVER }
+const WARNING := Color("a8301c")
+const LOW := 5  # missiles left when the warning starts
+const LAST_LOOK := 2.5  # seconds to watch the last shot before the final screen
+
+enum Phase { PLACE, PLAY, LAST, OVER }  # LAST: the match is over, the last shot is still on show
 
 var m: Match
 var players: Array = []  # {name, ai}: who plays side 0 and side 1
@@ -144,7 +148,7 @@ func _on_ready() -> void:
 	if players[1].ai == null:
 		_pass_to(players[0], "inizia la partita.")
 	else:
-		status.text = "Tocca a te."
+		status.text = "Tocca a te: una cella per il missile, il bordo per il radar."
 		_refresh()
 
 
@@ -190,11 +194,7 @@ func _fire_radar(start: PackedInt32Array, dir: PackedInt32Array) -> String:
 
 func _after_move(message: String) -> void:
 	if m.is_over():
-		var won: String = players[m.winner].name
-		if m.sides[1 - m.winner].board.all_sunk():
-			_finish("%s %s vince!" % [message, won])
-		else:
-			_finish("%s %s non ha più missili: vince %s." % [message, players[1 - m.winner].name, won])
+		_finish(message)
 		return
 	var next: Dictionary = players[m.turn]
 	if next.ai:
@@ -213,10 +213,15 @@ func _after_move(message: String) -> void:
 
 
 func _finish(message: String) -> void:
-	phase = Phase.OVER
+	phase = Phase.LAST
 	status.text = message
 	print("Match saved: ", ProjectSettings.globalize_path(m.save()))
 	_refresh()
+	var ended := m
+	await get_tree().create_timer(LAST_LOOK).timeout
+	if m == ended:  # no new match in the meantime
+		phase = Phase.OVER
+		_refresh()
 
 
 func _pass_to(side: Dictionary, what: String, before := "") -> void:
@@ -240,20 +245,28 @@ func _layout() -> void:
 ## Playing in portrait, the own board is just for watching: it shrinks to the height left over,
 ## and title, ammo and restart move beside it to leave it as much height as possible.
 func _arrange_own() -> void:
-	var beside := boards.vertical and phase != Phase.PLACE
-	own_view.cell_size = clampi(int(get_viewport_rect().size.y - PORTRAIT_USED) / 12, 11, OWN_MAX) if beside else BoardView.CELL
+	var over := phase == Phase.OVER  # the final verdict takes the place of the own board
+	var beside := over or (boards.vertical and phase != Phase.PLACE)
+	own_view.cell_size = clampi(int(get_viewport_rect().size.y - PORTRAIT_USED) / 12, 11, OWN_MAX) if boards.vertical and phase != Phase.PLACE else BoardView.CELL
+	own_view.visible = not over
+	own_box.custom_minimum_size.y = 12 * own_view.cell_size if over else 0  # the boards do not jump
+	own_title.add_theme_font_size_override("font_size", 34 if over else 16)
+	ammo_label.autowrap_mode = TextServer.AUTOWRAP_WORD if over else TextServer.AUTOWRAP_OFF
 	own_box.vertical = not beside
 	bar.visible = not beside
 	restart_button.visible = beside
-	own_title.custom_minimum_size.x = PORTRAIT.x - 12 * own_view.cell_size - 12 if beside else 12 * BoardView.CELL
+	own_title.custom_minimum_size.x = PORTRAIT.x - 12 * own_view.cell_size - 12 if beside and not over else 12 * BoardView.CELL
 	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ammo_label.reparent(own_side if beside else bar)
 	if beside:
 		own_side.move_child(ammo_label, 1)
 
 
-## The side whose screen we are showing: always the human against the AI.
+## The side whose screen we are showing: always the human against the AI. With two players, at the
+## end it is the loser: the winner's fleet is the one still to discover.
 func _viewer() -> int:
+	if phase == Phase.OVER and players[1].ai == null:
+		return 1 - m.winner
 	return m.turn if players[1].ai == null else 0
 
 
@@ -279,21 +292,47 @@ func _refresh() -> void:
 	target_view.setup(m.sides[1 - v].board, _marks(v), phase == Phase.OVER)
 	own_view.setup(me.board, _marks(1 - v), true)
 	own_view.tags = _tags(v)
+	target_view.tags = _tags(1 - v) if phase == Phase.OVER else {}
 	var left := m.arsenal(v)
+	var theirs: int = m.arsenal(1 - v).missile
 	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % players[1 - v].name
 	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
-	ammo_label.text = ("Missili: %d\nRadar: %d" if not own_box.vertical else "  Missili: %d · Radar: %d") % [left.missile, left.radar]
+	ammo_label.text = ("Missili: %d\nRadar: %d\n\n%s\nMissili: %d" if not own_box.vertical else "  Missili: %d · Radar: %d · %s, missili: %d") % [left.missile, left.radar, players[1 - v].name, theirs]
+	target_title.remove_theme_color_override("font_color")
+	if phase == Phase.OVER:
+		target_title.text = "Flotta di %s svelata — M: missili · R: radar" % players[1 - v].name
+		own_title.text = "Vince %s" % players[m.winner].name if players[1].ai == null else "Hai vinto!" if m.winner == 0 else "Hai perso"
+		ammo_label.text = "%s\n\nMissili rimasti — %s: %d · %s: %d\n" % [_why(), players[v].name, left.missile, players[1 - v].name, theirs]
+	elif phase == Phase.PLAY and mini(left.missile, theirs) <= LOW:
+		target_title.text = "Missili quasi finiti — %s: %d · %s: %d" % [players[v].name, left.missile, players[1 - v].name, theirs]
+		target_title.add_theme_color_override("font_color", WARNING)
 	target_view.queue_redraw()
 	own_view.queue_redraw()
 
 
-## What each ship of `side` still afloat carries, and how many shots it has left: M missiles, R radars.
+## Why the match ended, in the loser's name.
+func _why() -> String:
+	var you: bool = players[1 - m.winner].name == "Tu"
+	var who: String = "L'IA" if players[1 - m.winner].ai else players[1 - m.winner].name
+	match m.defeat():
+		"sunk":
+			return "La tua flotta è stata abbattuta." if you else "%s ha perso tutta la flotta." % who
+		"disarmed":
+			return ("Hai perso tutte le navi missile" if you else "%s ha perso tutte le navi missile" % who) + ": senza missili la partita finisce."
+	return ("Hai finito i missili" if you else "%s ha finito i missili" % who) + ": senza missili la partita finisce."
+
+
+## What each ship of `side` carries, and how many shots it has left: M missiles, R radars.
+## Wrecks are left out until the final screen, which shows their weapon alone.
 func _tags(side: int) -> Dictionary:
 	var out := {}
 	var ships: Array = m.sides[side].board.ships
 	for i in ships.size():
+		var letter := "M" if RULES.weapons[i] == "missile" else "R"
 		if not ships[i].is_sunk():
-			out[ships[i]] = "%s %d" % ["M" if RULES.weapons[i] == "missile" else "R", m.sides[side].ammo[i]]
+			out[ships[i]] = "%s %d" % [letter, m.sides[side].ammo[i]]
+		elif phase == Phase.OVER:
+			out[ships[i]] = letter
 	return out
 
 

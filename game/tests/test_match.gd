@@ -91,6 +91,7 @@ func test_running_out_of_missiles_loses() -> void:
 		if not m.is_over():
 			m.turn = 0
 	expect(e.winner == 1, "side 0 used its last missile without sinking the fleet: side 1 wins")
+	expect(m.defeat() == "dry", "its missile ships still fly, empty")
 	expect(m.fire_missile(PackedInt32Array([0, 0])).is_empty(), "no moves after the end")
 
 
@@ -134,9 +135,10 @@ func test_losing_every_missile_ship_loses() -> void:
 	var m := _lined_up(RULES)
 	_sink(m, 4)
 	_sink(m, 2)
-	expect(not m.is_over(), "one missile ship still fires")
+	expect(not m.is_over() and m.defeat() == "", "one missile ship still fires")
 	var e := _sink(m, 0)
 	expect(e.winner == 0 and not m.sides[1].board.all_sunk(), "disarmed with radar ships still flying")
+	expect(m.defeat() == "disarmed", "and the match says why")
 
 
 func test_the_damaged_ship_fires_first() -> void:
