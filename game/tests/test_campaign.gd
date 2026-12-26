@@ -4,40 +4,61 @@ const Campaign := preload("res://core/campaign.gd")
 const PATH := "user://test_campaign.json"
 
 
-func _fresh() -> Campaign:
+## A campaign with the first three ships of the hangar chosen.
+func _started() -> Campaign:
+	_forget()
+	var c := Campaign.new(PATH)
+	expect(c.stage == "choose", "it starts from the hangar")
+	c.choose(Campaign.HANGAR.slice(0, 3))
+	return c
+
+
+func _forget() -> void:
 	if FileAccess.file_exists(PATH):
 		DirAccess.remove_absolute(PATH)
-	return Campaign.new(PATH)
 
 
-func test_a_new_campaign_starts_with_the_first_fleet() -> void:
-	var c := _fresh()
-	expect(c.current() == 0 and c.is_open(0) and not c.is_open(1), "only level 1 is open")
-	expect(c.rules(0).fleet == Campaign.LEVELS[0].fleet, "the fleet of level 1")
+func test_losses_and_repairs_carry_over() -> void:
+	var c := _started()
+	expect(c.rules().fleet == PackedInt32Array([5, 4, 3]) and c.rules().weapons[0] == "radar", "the ships chosen fly level 1")
+	c.win([true, false, true])
+	expect(c.stage == "repair" and c.ships.size() == 1 and c.lost.size() == 2, "one ship came home")
+	expect(c.spoils.size() == Campaign.LEVELS[0].enemy_fleet.size(), "every enemy ship can be captured")
+	c.repair([c.lost[0], c.spoils[0]])
+	expect(c.level == 1 and c.stage == "play", "on to level 2")
+	expect(c.rules().fleet == PackedInt32Array([4, 5, Campaign.LEVELS[0].enemy_fleet[0]]), "survivor, repaired and captured")
+	expect(c.rules().enemy_fleet == Campaign.LEVELS[1].enemy_fleet, "against the fleet of level 2")
+	c.win([false, false, true])
+	expect(c.stage == "won" and c.ships.size() == 2, "the campaign is won")
+	_forget()
 
 
-func test_a_win_survives_a_restart() -> void:
-	expect(_fresh().win(0), "first win")
-	var c := Campaign.new(PATH)
-	expect(c.current() == 1 and c.is_open(1), "level 2 is open after reopening")
-	expect(c.rules(1).fleet == Campaign.LEVELS[1].fleet and c.rules(1).weapons == Campaign.LEVELS[1].weapons, "the ship that joined is the one level 2 was balanced for")
-	expect(not c.win(0) and c.ships.size() == 4, "winning again gives no second ship")
-	expect(c.rules(0).enemy_fleet == Campaign.LEVELS[0].fleet, "back on level 1 the enemy keeps its fleet")
+func test_every_stage_survives_a_restart() -> void:
+	var c := _started()
+	for step in [func(): pass, func(): c.win([true, false, false]), func(): c.repair([c.lost[0]]), func(): c.win([false, false, false])]:
+		step.call()
+		var again := Campaign.new(PATH)
+		for key in ["stage", "level", "ships", "lost", "spoils"]:
+			expect(again.get(key) == c.get(key), "%s after reopening at stage %s: %s" % [key, c.stage, again.get(key)])
+	_forget()
 
 
 func test_a_broken_save_starts_over() -> void:
-	for text in ["", "{", "[]", '{"won": [0]}', '{"won": [0], "ships": [{"length": 3, "weapon": "laser"}]}']:
+	var ship := '{"length": 3, "weapon": "missile"}'
+	for text in ["", "{", "[]", '{"format": 1, "won": [0], "ships": [%s]}' % ship,
+			'{"stage": "play", "level": 9, "ships": [%s], "lost": [], "spoils": []}' % ship,
+			'{"stage": "play", "level": 0, "ships": [], "lost": [], "spoils": []}',
+			'{"stage": "play", "level": 0, "ships": [{"length": 3, "weapon": "laser"}], "lost": [], "spoils": []}']:
 		var f := FileAccess.open(PATH, FileAccess.WRITE)
 		f.store_string(text)
 		f.close()
 		var c := Campaign.new(PATH)
-		expect(c.current() == 0 and c.ships.size() == 3, "starts over with: " + text)
-	DirAccess.remove_absolute(PATH)
+		expect(c.stage == "choose" and c.ships.is_empty(), "starts over with: " + text)
+	_forget()
 
 
 func test_level_data_is_sound() -> void:
 	for l in Campaign.LEVELS:
-		expect(l.fleet.size() == l.weapons.size() and l.enemy_fleet.size() == l.enemy_weapons.size(), "one weapon per ship: " + l.title)
-		for w in Array(l.weapons) + Array(l.enemy_weapons):
-			expect(Campaign.WEAPONS.has(w), "known weapon " + w)
-		expect(l.weapons.has("missile") and l.title != "" and l.intro != "", "playable and presented")
+		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_weapons.has("missile") and l.title != "", "a fleet that can fight: " + l.title)
+	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").all(func(s): return s.length == 5), "the radar flies on the biggest ship")
+	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").size() < Campaign.START, "no choice leaves a fleet with radars alone")

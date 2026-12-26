@@ -6,13 +6,11 @@ extends Resource
 @export var weapons := PackedStringArray(["missile", "radar", "missile", "radar", "missile"])  # one per ship of the fleet
 @export var enemy_fleet := PackedInt32Array()  # side 1; empty: the same as side 0
 @export var enemy_weapons := PackedStringArray()
-@export var missiles := 15  # for each missile ship
-@export var radars := 4  # for each radar ship
-@export var lookouts := 4  # for each lookout ship
+## Shots for each cell of a ship: the bigger, the more it carries, and the easier it is to find.
+@export var missiles := 6
+@export var radars := 2
+@export var lookouts := 2
 
 @export_group("Campaign level")
 @export var title := ""
-@export_multiline var intro := ""
 @export var ai_level := 2
-@export var reward_length := 0  # the ship that joins after the first win; 0: none
-@export var reward_weapon := ""

@@ -77,10 +77,10 @@ func test_refused_moves_are_not_logged() -> void:
 
 func test_running_out_of_missiles_loses() -> void:
 	var rules: Resource = RULES.duplicate()
-	rules.missiles = 1
 	var m := Match.new(rules, 3)
 	m.place_random(0)
 	m.place_random(1)
+	m.sides[0].ammo = [1, 0, 1, 0, 1]
 	var e := {}
 	for x in 3:  # one missile on each of the three missile ships
 		e = m.fire_missile(PackedInt32Array([x, 9]))
@@ -120,7 +120,7 @@ func test_sinking_a_radar_ship_takes_its_radars() -> void:
 	var m := _lined_up(RULES)
 	var e := _sink(m, 1)
 	expect(e.result == "sunk" and e.lost == "radar", "the wreck shows its weapon")
-	expect(m.arsenal(1).radar == RULES.radars, "one radar ship left, with its own ammo")
+	expect(m.arsenal(1).radar == RULES.radars * 3, "one radar ship left, with its own ammo")
 	_sink(m, 3)
 	expect(m.arsenal(1).radar == 0, "no radar ship, no radar")
 	m.turn = 1
@@ -142,21 +142,30 @@ func test_the_damaged_ship_fires_first() -> void:
 	m.fire_missile(PackedInt32Array([9, 9]))
 	m.fire_missile(PackedInt32Array([0, 4]))  # side 1 hits ship 2 of side 0
 	m.fire_missile(PackedInt32Array([9, 8]))
-	expect(m.sides[0].ammo[2] == RULES.missiles - 1, "the shot at risk goes first")
+	expect(m.sides[0].ammo[2] == RULES.missiles * 3 - 1, "the shot at risk goes first")
 
 
 # --- Lookout and fleets that differ ---
 
-const LEVEL_2 := preload("res://data/level_2.tres")
+var UNEVEN := _uneven()
+
+
+func _uneven() -> Resource:
+	var r: Resource = RULES.duplicate()
+	r.fleet = PackedInt32Array([5, 4, 2, 3])
+	r.weapons = PackedStringArray(["missile", "radar", "missile", "lookout"])
+	r.enemy_fleet = PackedInt32Array([5, 4, 3, 2])
+	r.enemy_weapons = PackedStringArray(["missile", "radar", "radar", "missile"])
+	return r
 
 
 func _c(x: int, y: int) -> PackedInt32Array:
 	return PackedInt32Array([x, y])
 
 
-## Side 1 of level 2 lies on rows 0, 2, 4, 6 from column A; side 0 the same way.
-func _level_2() -> Match:
-	var m := Match.new(LEVEL_2, 1)
+## Side 1 lies on rows 0, 2, 4, 6 from column A; side 0 the same way.
+func _uneven_match() -> Match:
+	var m := Match.new(UNEVEN, 1)
 	for side in 2:
 		for i in m.sides[side].fleet.size():
 			expect(m.place_ship(side, _c(0, 2 * i), _c(1, 0)), "ship placed")
@@ -164,21 +173,21 @@ func _level_2() -> Match:
 
 
 func test_a_lookout_that_misses_sends_a_ray_from_its_cell() -> void:
-	var m := _level_2()
+	var m := _uneven_match()
 	var e := m.fire_lookout(_c(3, 5), _c(0, -1))  # C4-D4-E4 above is a ship: thrown back down
 	expect(e.result == "miss" and e.n == 1, "a miss with a numbered ray")
 	expect(e.exit == _c(3, 9) and e.exit_dir == _c(0, 1), "bounced on the row above and left from the bottom, got %s" % [e])
-	expect(m.arsenal(0).lookout == LEVEL_2.lookouts - 1 and m.turn == 1, "one shot, one turn")
+	expect(m.arsenal(0).lookout == UNEVEN.lookouts * 3 - 1 and m.turn == 1, "one shot, one turn")
 
 
 func test_a_lookout_that_hits_is_a_plain_missile() -> void:
-	var m := _level_2()
+	var m := _uneven_match()
 	var e := m.fire_lookout(_c(0, 0), _c(1, 0))
 	expect(e.result == "hit" and not e.has("exit") and m.sides[0].rays.is_empty(), "a hit, no ray")
 
 
 func test_lookout_refusals() -> void:
-	var m := _level_2()
+	var m := _uneven_match()
 	expect(m.fire_lookout(_c(9, 9), _c(1, 0)).is_empty(), "cannot look straight off the board")
 	m.fire_missile(_c(9, 9))
 	expect(m.fire_lookout(_c(5, 5), _c(1, 0)).is_empty(), "side 1 has no lookout ship")
@@ -186,12 +195,10 @@ func test_lookout_refusals() -> void:
 
 
 func test_lookouts_alone_keep_a_side_in_the_match() -> void:
-	var rules: Resource = LEVEL_2.duplicate()
-	rules.missiles = 1
-	rules.lookouts = 1
-	var m := Match.new(rules, 1)
+	var m := Match.new(UNEVEN, 1)
 	m.place_random(0)
 	m.place_random(1)
+	m.sides[0].ammo = [1, 0, 1, 1]
 	for x in 2:  # the two missile ships are empty now
 		m.turn = 0
 		m.fire_missile(_c(x, 9))
@@ -201,13 +208,22 @@ func test_lookouts_alone_keep_a_side_in_the_match() -> void:
 
 
 func test_ai_with_only_lookouts_fires_them() -> void:
-	var ai := AI.new(LEVEL_2.size, [2], 0)
+	var ai := AI.new(UNEVEN.size, [2], 0)
 	var move: Dictionary = ai.choose({"missile": 0, "radar": 0, "lookout": 1})
 	expect(move.weapon == "lookout" and ai._in_bounds(ai._add(move.cell, move.dir)), "a legal lookout")
 
 
-func test_level_2_replays_from_json() -> void:
-	var m := _ai_match(12, LEVEL_2)
+func test_uneven_fleets_replay_from_json() -> void:
+	var m := _ai_match(12, UNEVEN)
 	expect(m.is_over() and m.commands.any(func(c): return c.type == "lookout"), "played to the end with lookouts")
 	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
 	expect(_snapshot(back) == _snapshot(m), "different fleets and lookouts survive the log")
+
+
+func test_bigger_ships_carry_more_and_take_it_down_with_them() -> void:
+	var m := _uneven_match()
+	expect(m.sides[0].ammo == [30, 8, 12, 6], "shots for each cell, got %s" % [m.sides[0].ammo])
+	for x in 2:
+		m.turn = 1
+		m.fire_missile(_c(x, 4))
+	expect(m.wasted(0) == 12, "the 2-cell ship falls with its 12 missiles")

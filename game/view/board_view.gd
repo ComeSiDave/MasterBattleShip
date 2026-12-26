@@ -41,7 +41,7 @@ const BEAM_SPEED := 10.0  # cells per second
 const WAKE_TIME := 2.2  # seconds the clouds take to close behind the radar
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
-## Ship art by length, one texture per pose. A second ship of the same length takes the next look.
+## Ship art by length, one texture per pose. The second look is for ships that carry no missiles.
 const SHIPS := {
 	2: [[preload("res://assets/ship_bal_0.png"), preload("res://assets/ship_bal_1.png"), preload("res://assets/ship_bal_2.png"), preload("res://assets/ship_bal_3.png")]],
 	3: [[preload("res://assets/ship_man_0.png"), preload("res://assets/ship_man_1.png"), preload("res://assets/ship_man_2.png"), preload("res://assets/ship_man_3.png")],
@@ -63,6 +63,7 @@ var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
+var weapons: Array = []  # of each ship of the board, for its look
 var tags := {}  # ship -> short text on a paper slip
 var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells}; a lookout ray has `in` on the board
 var aim := NO_AIM  # the cell a lookout is aimed at: arrows around it choose where it looks
@@ -274,19 +275,18 @@ func _process(delta: float) -> void:
 		wrecks.queue_redraw()
 
 
+## The textures of a ship, one per pose.
+static func art(length: int, weapon: String) -> Array:
+	var looks: Array = SHIPS[clampi(length, 2, 5)]  # ponytail: other lengths stretch the closest art
+	return looks[0 if weapon == "missile" else looks.size() - 1]
+
+
 ## Where and how to draw a ship: {texture, size, middle, angle}.
 func _pose(ship) -> Dictionary:
 	var n: int = ship.cells.size()
 	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2.RIGHT
-	var look := 0  # ships of the same length before this one
-	for other in board.ships:
-		if other == ship:
-			break
-		if other.cells.size() == n:
-			look += 1
-	var looks: Array = SHIPS[clampi(n, 2, 5)]  # ponytail: other lengths stretch the closest art
 	return {
-		"texture": looks[look % looks.size()][maxi(0, POSES.find(step))],
+		"texture": art(n, weapons[board.ships.find(ship)])[maxi(0, POSES.find(step))],
 		"size": Vector2(n * step.length(), SPRITE) * cell_size,
 		"middle": (_center(ship.cells[0]) + _center(ship.cells[n - 1])) / 2,
 		"angle": step.angle(),

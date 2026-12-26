@@ -6,6 +6,7 @@ extends Control
 const Match := preload("res://core/match.gd")
 const AI := preload("res://core/ai.gd")
 const Campaign := preload("res://core/campaign.gd")
+const FleetScreen := preload("res://view/fleet_screen.gd")
 const BoardView := preload("res://view/board_view.gd")
 const RULES := preload("res://data/default_rules.tres")
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
@@ -28,7 +29,6 @@ enum Phase { PLACE, PLAY, LAST, OVER }  # LAST: the match is over, the last shot
 
 var campaign := Campaign.new()
 var level := -1  # campaign level being played, -1 in a free match
-var joined := false  # this win has just brought a new ship
 var m: Match
 var players: Array = []  # {name, ai}: who plays side 0 and side 1
 var placing := 0
@@ -45,7 +45,6 @@ var own_side: BoxContainer
 var bar: Control
 var restart_button := Button.new()
 var lookout_button := Button.new()
-var level_buttons: Array[Button] = []
 var status := Label.new()
 var ammo_label := Label.new()
 var boards := BoxContainer.new()
@@ -54,6 +53,7 @@ var rotate_button := Button.new()
 var ready_button := Button.new()
 var ai_level := OptionButton.new()
 var overlay := Button.new()
+var fleet_screen := FleetScreen.new()
 
 
 func _ready() -> void:
@@ -70,8 +70,8 @@ func _ready() -> void:
 	add_child(root)
 
 	bar = _row(root)
-	for i in Campaign.LEVELS.size():
-		level_buttons.append(_button(bar, "Livello %d" % (i + 1), _new_level.bind(i)))
+	_button(bar, "Campagna", _continue)
+	_button(bar, "Nuova campagna", _show_hangar)
 	_button(bar, "Contro IA", _new_game.bind(true))
 	for level in ["IA facile", "IA media", "IA difficile"]:
 		ai_level.add_item(level)
@@ -119,8 +119,6 @@ func _ready() -> void:
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = BoardView.INK
-	overlay.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	overlay.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 	for state in ["normal", "hover", "pressed", "focus"]:
 		overlay.add_theme_stylebox_override(state, style)
 	overlay.add_theme_font_size_override("font_size", 28)
@@ -129,17 +127,69 @@ func _ready() -> void:
 	overlay.pressed.connect(func(): overlay.hide(); _refresh())
 	overlay.hide()
 	add_child(overlay)
+	add_child(fleet_screen)
 
-	_new_level(campaign.current())
+	_new_game(true)  # what lies behind the campaign screens
+	_continue()
 	get_window().size_changed.connect(_layout)
 	_layout()
 
 
-func _new_level(i: int, with_intro := true) -> void:
-	level = i
-	_start(campaign.rules(i), true, Campaign.LEVELS[i].ai_level)
-	if with_intro:
-		_show_intro()
+## Picks the campaign up from where the save left it.
+func _continue() -> void:
+	level = campaign.level
+	overlay.hide()
+	match campaign.stage:
+		"choose":
+			_show_hangar()
+		"play":
+			_start(campaign.rules(), true, Campaign.LEVELS[level].ai_level)
+		"repair":
+			_show_repairs()
+		"won":
+			_show_victory()
+
+
+func _show_hangar() -> void:
+	var items := Campaign.HANGAR.map(func(s): return {"ship": s, "text": _card(s), "free": true})
+	fleet_screen.open("Scegli %d navi" % Campaign.START, "Ogni nave è un'arma con i suoi colpi: se cade, li perdi. Chi resta senza missili perde.\n\n" + _briefing(0), items, Campaign.START, true, "Parti", campaign.stage != "choose")
+	_then(func(picked):
+		if not picked.is_empty():  # else back to the campaign in progress
+			campaign.choose(picked.map(func(i): return Campaign.HANGAR[i])))
+
+
+## Who came home, who did not, and what the enemy left behind.
+func _show_repairs() -> void:
+	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, ancora in volo", "free": false})
+	items += campaign.lost.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, abbattuta: ripara", "free": true})
+	items += campaign.spoils.map(func(s): return {"ship": s, "text": _card(s) + "\nNemica: cattura", "free": true})
+	fleet_screen.open("Livello %d vinto!" % (level + 1), "Hai %d riparazioni: usale sulle tue navi o su quelle nemiche. Le navi che lasci qui non tornano.\n\n%s" % [Campaign.REPAIRS, _briefing(level + 1)], items, Campaign.REPAIRS, false, "Livello %d" % (level + 2))
+	_then(func(picked): campaign.repair(picked.map(func(i): return items[i].ship)))
+
+
+func _show_victory() -> void:
+	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTornata a casa", "free": false})
+	fleet_screen.open("Hai vinto, bravo!", "Tutti i livelli sono tuoi. Queste navi hanno finito la campagna con te.", items, 0, false, "Nuova campagna")
+	_then(_show_hangar.unbind(1), false)
+
+
+## What to do when the screen closes; then, usually, the campaign goes on.
+func _then(action: Callable, go_on := true) -> void:
+	var picked: Array = await fleet_screen.closed
+	action.call(picked)
+	if go_on:
+		_continue()
+
+
+func _card(ship: Dictionary) -> String:
+	var shots: int = ship.length * {"missile": RULES.missiles, "radar": RULES.radars, "lookout": RULES.lookouts}[ship.weapon]
+	return "Nave %s da %d · %d colpi" % [WEAPON_NAMES[ship.weapon], ship.length, shots]
+
+
+func _briefing(i: int) -> String:
+	var l: Resource = Campaign.LEVELS[i]
+	var enemy := range(l.enemy_fleet.size()).map(func(k): return "%s da %d" % [WEAPON_NAMES[l.enemy_weapons[k]], l.enemy_fleet[k]])
+	return "Livello %d, %s. Nemico: %s." % [i + 1, l.title, ", ".join(enemy)]
 
 
 func _new_game(vs_ai: bool) -> void:
@@ -147,36 +197,16 @@ func _new_game(vs_ai: bool) -> void:
 	_start(RULES, vs_ai, ai_level.selected)
 
 
-## After a win the next level, after a loss the same one at once. A free match starts over.
+## After a win the campaign goes on, after a loss the same level starts again at once, with the same fleet.
 func _on_restart() -> void:
 	if level < 0:
 		_new_game(players[1].ai != null)
-	elif _next_level() > level:
-		_new_level(_next_level())
 	else:
-		_new_level(level, false)
-
-
-## The level the restart button leads to: the next one after a win, if there is one.
-func _next_level() -> int:
-	return mini(level + 1, Campaign.LEVELS.size() - 1) if m.winner == 0 else level
-
-
-## What the level is about, over the ship that joined for it.
-func _show_intro() -> void:
-	var data: Resource = Campaign.LEVELS[level]
-	var enemy := []
-	for i in m.sides[1].fleet.size():
-		enemy.append("%s da %d" % [WEAPON_NAMES[m.sides[1].weapons[i]], m.sides[1].fleet[i]])
-	var gift: Resource = Campaign.LEVELS[level - 1] if level > 0 else null
-	overlay.icon = BoardView.SHIPS[gift.reward_length][0][0] if gift and gift.reward_length > 0 else null
-	overlay.text = "Livello %d · %s\n\n%s\n\nFlotta nemica: %s.\n\nTocca lo schermo per schierare la tua." % [level + 1, data.title, data.intro, ", ".join(enemy)]
-	overlay.show()
+		_continue()
 
 
 func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	m = Match.new(rules, randi())
-	joined = false
 	lookout_button.set_pressed_no_signal(false)
 	target_view.aim = BoardView.NO_AIM
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
@@ -277,7 +307,8 @@ func _after_move(message: String) -> void:
 func _finish(message: String) -> void:
 	phase = Phase.LAST
 	status.text = message
-	joined = level >= 0 and m.winner == 0 and campaign.win(level)  # saved now: the app may close on the last shot
+	if level >= 0 and m.winner == 0:  # saved now: the app may close on the last shot
+		campaign.win(m.sides[0].board.ships.map(func(s): return s.is_sunk()))
 	print("Match saved: ", ProjectSettings.globalize_path(m.save()))
 	_refresh()
 	var ended := m
@@ -337,12 +368,12 @@ func _viewer() -> int:
 func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
-	for i in level_buttons.size():
-		level_buttons[i].disabled = not campaign.is_open(i)
+	lookout_button.visible = phase == Phase.PLAY and m.sides[_viewer()].weapons.has("lookout")
 	_arrange_own()
 	target_box.visible = not placing_phase
 	if placing_phase:
 		var board = m.sides[placing].board
+		own_view.weapons = m.sides[placing].weapons
 		own_view.setup(board, [], true)
 		own_view.tags = _tags(placing)
 		own_title.text = "%s: posiziona la flotta" % ("Livello %d" % (level + 1) if level >= 0 else players[placing].name)
@@ -356,6 +387,8 @@ func _refresh() -> void:
 		return
 	var v := _viewer()
 	var me: Dictionary = m.sides[v]
+	target_view.weapons = m.sides[1 - v].weapons
+	own_view.weapons = m.sides[v].weapons
 	target_view.setup(m.sides[1 - v].board, _marks(v), phase == Phase.OVER)
 	own_view.setup(me.board, _marks(1 - v), true)
 	own_view.tags = _tags(v)
@@ -363,9 +396,8 @@ func _refresh() -> void:
 	var left := m.arsenal(v)
 	var theirs := m.strikes(1 - v)
 	var mine := m.strikes(v)
-	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % players[1 - v].name
+	target_title.text = ("Flotta di %s — cella: missile" % players[1 - v].name) + (" · bordo: radar" if m.sides[v].weapons.has("radar") else "")
 	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
-	lookout_button.visible = phase == Phase.PLAY and m.sides[v].weapons.has("lookout")
 	lookout_button.disabled = left.lookout == 0
 	lookout_button.text = "Annulla" if lookout_button.button_pressed else "Vedetta: %d" % left.lookout
 	restart_button.text = _restart_text()
@@ -374,7 +406,7 @@ func _refresh() -> void:
 	if phase == Phase.OVER:
 		target_title.text = "Flotta di %s svelata — M: missili · R: radar" % players[1 - v].name + (" · V: vedette" if m.sides[1 - v].weapons.has("lookout") else "")
 		own_title.text = "Vince %s" % players[m.winner].name if players[1].ai == null else "Hai vinto!" if m.winner == 0 else "Hai perso"
-		ammo_label.text = "%s\n\nMissili rimasti — %s: %d · %s: %d\n" % [_why() + _news(), players[v].name, mine, players[1 - v].name, theirs]
+		ammo_label.text = "%s\n\nMissili rimasti — %s: %d · %s: %d\n" % [_why(), players[v].name, mine, players[1 - v].name, theirs]
 	elif phase == Phase.PLAY and lookout_button.button_pressed:
 		target_title.text = "Vedetta: tocca la cella dove cade" if target_view.aim == BoardView.NO_AIM else "Vedetta: tocca una freccia, è lì che guarda"
 	elif phase == Phase.PLAY and mini(mine, theirs) <= LOW:
@@ -387,20 +419,7 @@ func _refresh() -> void:
 func _restart_text() -> String:
 	if level < 0:
 		return "Nuova partita"
-	if m.winner == 1:
-		return "Riprova"
-	if m.winner == 0:
-		return "Livello %d" % (_next_level() + 1) if _next_level() > level else "Rigioca il livello %d" % (level + 1)
-	return "Ricomincia"
-
-
-## At the end of a level: the ship that joins, or that there are no more levels yet.
-func _news() -> String:
-	if joined and Campaign.LEVELS[level].reward_length > 0:
-		return "\n\nUna nave %s si unisce alla tua flotta." % WEAPON_NAMES[Campaign.LEVELS[level].reward_weapon]
-	if level == Campaign.LEVELS.size() - 1 and m.winner == 0:
-		return "\n\nPer ora la campagna finisce qui."
-	return ""
+	return ["Ricomincia", "Avanti", "Riprova"][m.winner + 1]
 
 
 ## Why the match ended, in the loser's name.
@@ -412,7 +431,8 @@ func _why() -> String:
 			return "La tua flotta è stata abbattuta." if you else "%s ha perso tutta la flotta." % who
 		"disarmed":
 			return ("Hai perso tutte le navi missile" if you else "%s ha perso tutte le navi missile" % who) + ": senza missili la partita finisce."
-	return ("Hai finito i missili" if you else "%s ha finito i missili" % who) + ": senza missili la partita finisce."
+	var down := m.wasted(1 - m.winner)
+	return ("Hai finito i missili" if you else "%s ha finito i missili" % who) + (": altri %d sono caduti con le navi abbattute." % down if down > 0 else ": senza missili la partita finisce.")
 
 
 ## What each ship of `side` carries, and how many shots it has left: M missiles, R radars.

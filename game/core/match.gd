@@ -5,7 +5,7 @@ extends RefCounted
 ## logged, and the log plus the seed rebuild the same match exactly: see `replay`.
 
 const Board := preload("res://core/board.gd")
-const FORMAT := 3
+const FORMAT := 4
 
 var rules: Resource  # match_rules.gd
 var rng_seed: int
@@ -24,11 +24,12 @@ func _init(p_rules: Resource, p_seed: int) -> void:
 	for i in 2:
 		var own: bool = i == 1 and not rules.enemy_fleet.is_empty()
 		var weapons := Array(rules.enemy_weapons if own else rules.weapons)
+		var lengths := Array(rules.enemy_fleet if own else rules.fleet)
 		sides.append({
 			"board": Board.new(rules.size),
-			"fleet": Array(rules.enemy_fleet if own else rules.fleet),
+			"fleet": lengths,
 			"weapons": weapons,
-			"ammo": weapons.map(func(w): return shots[w]),
+			"ammo": range(lengths.size()).map(func(k): return shots[weapons[k]] * lengths[k]),
 			"rays": [],
 		})
 
@@ -62,6 +63,15 @@ func arsenal(side: int) -> Dictionary:
 func strikes(side: int) -> int:
 	var left := arsenal(side)
 	return left.missile + left.lookout
+
+
+## Missiles that went down with the ships of a side.
+func wasted(side: int) -> int:
+	var out := 0
+	for i in sides[side].fleet.size():
+		if sides[side].weapons[i] != "radar" and sides[side].board.ships[i].is_sunk():
+			out += sides[side].ammo[i]
+	return out
 
 
 ## Why the loser lost: "sunk" (whole fleet), "disarmed" (no missile ship afloat) or "dry" (missile ships with no shots). "" while the match is on.

@@ -1,75 +1,100 @@
 extends RefCounted
-## The campaign: levels in order, and the local save with the levels won and the ships owned.
-## The fleet of the player comes from the save, not from the level: a ship won stays theirs.
-## On the web, user:// lives in the browser storage and Godot writes it there when the file closes.
+## The campaign and its local save. It goes: choose a fleet -> play a level -> repair -> play the next one -> won.
+## Ships lost in a level stay lost, unless repaired; a repair can also bring home an enemy ship with its weapon.
+## A ship is {length, weapon}. On the web, user:// lives in the browser storage and Godot writes it there when the file closes.
 
 const LEVELS := [preload("res://data/level_1.tres"), preload("res://data/level_2.tres")]
 const WEAPONS := ["missile", "radar", "lookout"]
+const STAGES := ["choose", "play", "repair", "won"]
+## The ships to choose from at the start, and how many.
+const HANGAR := [
+	{"length": 5, "weapon": "radar"},
+	{"length": 4, "weapon": "missile"},
+	{"length": 3, "weapon": "missile"},
+	{"length": 3, "weapon": "lookout"},
+	{"length": 2, "weapon": "missile"},
+]
+const START := 3
+const REPAIRS := 2
 
 var path: String
-var won: Array = []  # indexes of the levels won
-var ships: Array = []  # {length, weapon}, in the order they joined
+var stage := "choose"
+var level := 0
+var ships: Array = []  # the fleet, for the level being played or after the losses of the last one
+var lost: Array = []  # sunk in the level just won
+var spoils: Array = []  # the enemy ships of the level just won
 
 
 func _init(p_path := "user://campaign.json") -> void:
 	path = p_path
-	if not _load():
-		won = []
-		ships = []
-		for i in LEVELS[0].fleet.size():
-			ships.append({"length": LEVELS[0].fleet[i], "weapon": LEVELS[0].weapons[i]})
+	_load()
 
 
-func is_open(level: int) -> bool:
-	return level == 0 or won.has(level - 1)
+## Starts a new campaign. The old save stays until now: looking at the hangar costs nothing.
+func choose(picks: Array) -> void:
+	level = 0
+	ships = picks
+	_go("play")
 
 
-## The first level still to win, or the last one.
-func current() -> int:
-	for i in LEVELS.size():
-		if not won.has(i):
-			return i
-	return LEVELS.size() - 1
-
-
-## The level as a match setup, with the ships the player owns.
-func rules(level: int) -> Resource:
+## The current level as a match setup, with the fleet of the player.
+func rules() -> Resource:
 	var r: Resource = LEVELS[level].duplicate()
-	if r.enemy_fleet.is_empty():
-		r.enemy_fleet = r.fleet
-		r.enemy_weapons = r.weapons
 	r.fleet = PackedInt32Array(ships.map(func(s): return s.length))
 	r.weapons = PackedStringArray(ships.map(func(s): return s.weapon))
 	return r
 
 
-## Records a win. Returns true if it is the first one on this level: its ship joins the fleet.
-func win(level: int) -> bool:
-	if won.has(level):
-		return false
-	won.append(level)
-	if LEVELS[level].reward_length > 0:
-		ships.append({"length": LEVELS[level].reward_length, "weapon": LEVELS[level].reward_weapon})
+## Level won; `sunk` says, for each ship of the fleet, whether it went down.
+func win(sunk: Array) -> void:
+	var fleet := ships
+	ships = range(fleet.size()).filter(func(i): return not sunk[i]).map(func(i): return fleet[i])
+	lost = range(fleet.size()).filter(func(i): return sunk[i]).map(func(i): return fleet[i])
+	var l: Resource = LEVELS[level]
+	spoils = range(l.enemy_fleet.size()).map(func(i): return {"length": l.enemy_fleet[i], "weapon": l.enemy_weapons[i]})
+	_go("won" if level == LEVELS.size() - 1 else "repair")
+
+
+## Adds the repaired and captured ships to the fleet and moves on to the next level.
+func repair(picks: Array) -> void:
+	ships = ships + picks
+	level += 1
+	_go("play")
+
+
+func _go(to: String) -> void:
+	stage = to
+	if to == "play":
+		lost = []
+		spoils = []
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:  # private browsing may refuse: the campaign goes on, unsaved
-		f.store_string(JSON.stringify({"format": 1, "won": won, "ships": ships}))
+		f.store_string(JSON.stringify({"format": 2, "stage": stage, "level": level, "ships": ships, "lost": lost, "spoils": spoils}))
 		f.close()
-	return true
 
 
-## False if there is no save, or it cannot be trusted: the campaign starts over.
-func _load() -> bool:
+## Without a save, or with one that cannot be trusted, the campaign starts from the hangar.
+func _load() -> void:
 	if not FileAccess.file_exists(path):
-		return false
+		return
 	var json := JSON.new()
 	if json.parse(FileAccess.get_file_as_string(path)) != OK or not json.data is Dictionary:
-		return false
-	var data: Dictionary = json.data
-	if not data.get("won") is Array or not data.get("ships") is Array or data.ships.is_empty():
-		return false
-	for s in data.ships:
-		if not s is Dictionary or not s.get("length") is float or not WEAPONS.has(s.get("weapon")):
-			return false
-		ships.append({"length": int(s.length), "weapon": s.weapon})
-	won = data.won.map(func(i): return int(i))
-	return true
+		return
+	var d: Dictionary = json.data
+	if not STAGES.has(d.get("stage")) or not d.get("level") is float or d.level < 0 or d.level >= LEVELS.size():
+		return
+	var fleets := []
+	for key in ["ships", "lost", "spoils"]:
+		if not d.get(key) is Array:
+			return
+		for s in d[key]:
+			if not s is Dictionary or not s.get("length") is float or not WEAPONS.has(s.get("weapon")):
+				return
+		fleets.append(d[key].map(func(s): return {"length": int(s.length), "weapon": s.weapon}))
+	if fleets[0].is_empty() and d.stage != "choose":
+		return
+	stage = d.stage
+	level = int(d.level)
+	ships = fleets[0]
+	lost = fleets[1]
+	spoils = fleets[2]
