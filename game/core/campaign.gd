@@ -3,8 +3,8 @@ extends RefCounted
 ## Ships lost in a level stay lost, unless repaired; a repair can also bring home an enemy ship with its weapon.
 ## A ship is {length, weapon}. On the web, user:// lives in the browser storage and Godot writes it there when the file closes.
 
-const LEVELS := [preload("res://data/level_1.tres"), preload("res://data/level_2.tres")]
-const WEAPONS := ["missile", "radar", "lookout"]
+const LEVELS := [preload("res://data/level_1.tres"), preload("res://data/level_2.tres"), preload("res://data/level_3.tres")]
+const WEAPONS := ["missile", "radar", "lookout", "rocket"]
 const STAGES := ["choose", "play", "repair", "won"]
 ## The ships to choose from at the start, and how many.
 const HANGAR := [
@@ -15,7 +15,7 @@ const HANGAR := [
 	{"length": 2, "weapon": "missile"},
 ]
 const START := 3
-const REPAIRS := 2
+const REPAIRS := [2, 3]  # after each level: the second costs more ships
 
 var path: String
 var stage := "choose"
@@ -23,6 +23,7 @@ var level := 0
 var ships: Array = []  # the fleet, for the level being played or after the losses of the last one
 var lost: Array = []  # sunk in the level just won
 var spoils: Array = []  # the enemy ships of the level just won
+var duel := {}  # the match in progress, as Match.to_dict gives it; empty between matches
 
 
 func _init(p_path := "user://campaign.json") -> void:
@@ -62,14 +63,25 @@ func repair(picks: Array) -> void:
 	_go("play")
 
 
+## Keeps the match in progress: closing the game costs no more than reopening it.
+func keep(match_log: Dictionary) -> void:
+	duel = match_log
+	_save()
+
+
 func _go(to: String) -> void:
 	stage = to
+	duel = {}
 	if to == "play":
 		lost = []
 		spoils = []
+	_save()
+
+
+func _save() -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:  # private browsing may refuse: the campaign goes on, unsaved
-		f.store_string(JSON.stringify({"format": 2, "stage": stage, "level": level, "ships": ships, "lost": lost, "spoils": spoils}))
+		f.store_string(JSON.stringify({"format": 2, "stage": stage, "level": level, "ships": ships, "lost": lost, "spoils": spoils, "duel": duel}))
 		f.close()
 
 
@@ -98,3 +110,5 @@ func _load() -> void:
 	ships = fleets[0]
 	lost = fleets[1]
 	spoils = fleets[2]
+	if d.get("duel") is Dictionary:
+		duel = d.duel

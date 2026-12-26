@@ -51,10 +51,16 @@ func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
 		_build_tables()
 
 
-## Returns {"weapon": "missile", "cell": c}, {"weapon": "radar", "start": s, "dir": d} or {"weapon": "lookout", "cell": c, "dir": d}.
+## Returns {"weapon": "missile", "cell": c}, {"weapon": "radar" or "rocket", "start": s, "dir": d} or {"weapon": "lookout", "cell": c, "dir": d}.
 func choose(ammo: Dictionary) -> Dictionary:
 	var move := _choose(ammo)
-	if move.weapon == "missile" and ammo.get("missile", 1) == 0:  # only lookouts left: they strike like missiles
+	if move.weapon != "missile" or ammo.get("missile", 1) > 0:
+		return move
+	if ammo.get("lookout", 0) == 0:  # only rockets left: along the row of the cell
+		var start: PackedInt32Array = move.cell.duplicate()
+		start[0] = 0
+		return {"weapon": "rocket", "start": start, "dir": _heading_dir(0)}
+	else:  # a lookout strikes like a missile
 		move.weapon = "lookout"
 		for h in dims.size() * 2:
 			if _in_bounds(_add(move.cell, _heading_dir(h))):
@@ -64,7 +70,7 @@ func choose(ammo: Dictionary) -> Dictionary:
 
 func _choose(ammo: Dictionary) -> Dictionary:
 	if level >= 2 or (level == 1 and rng.randf() < 0.5):
-		var move := _deduce(ammo.get("radar", 0) > 0, ammo.get("lookout", 0) > 0)
+		var move := _deduce(ammo.get("radar", 0) > 0, ammo.get("lookout", 0) > 0, ammo.get("rocket", 0) > 0)
 		if not move.is_empty():
 			return move
 	if level >= 1 and not open_hits.is_empty():
@@ -74,7 +80,10 @@ func _choose(ammo: Dictionary) -> Dictionary:
 
 ## Learns from the event of its own shot, as the match returns it.
 func observe(e: Dictionary) -> void:
-	if e.has("result"):
+	for c in e.path if e.get("weapon") == "rocket" else []:
+		if c != e.get("cell") and _is_unknown(c):
+			empty[c] = true
+	if e.has("cell"):
 		observe_missile(e.cell, e.result)
 	if e.has("exit"):
 		observe_ray(e.start, e.dir, e.exit, e.exit_dir, e.echo)
@@ -182,7 +191,7 @@ func _placement(start: PackedInt32Array, s: int, length: int) -> Dictionary:
 ## Walks through whole fleets, preferring those that explain every hit, miss and ray, and fires at the
 ## cell most of them share, or sends the radar or the lookout whose answer would tell them apart best.
 ## Returns {} if no fleet fits what is known.
-func _deduce(has_radar: bool, has_lookout := false) -> Dictionary:
+func _deduce(has_radar: bool, has_lookout := false, has_rocket := false) -> Dictionary:
 	var hits := {}
 	for c in open_hits:
 		hits[id[c]] = true
@@ -255,6 +264,9 @@ func _deduce(has_radar: bool, has_lookout := false) -> Dictionary:
 		var ties := int(hints.has(c))  # a tie goes to the cell a ray points at
 		if _is_unknown(cells[c]) and (target < 0 or counts[c] * 2 + ties > counts[target] * 2 + int(hints.has(target))):
 			target = c
+	if has_rocket and hits.is_empty():  # the surest way to find a ship; the hits after that are for the missiles
+		var line := _best_rocket(seen)
+		return {"weapon": "rocket", "start": line.start, "dir": line.dir}
 	if has_lookout and hits.is_empty():  # a missile that also looks around: worth its hit plus its answer
 		var look := _best_look(seen, counts)
 		if not look.is_empty() and (not has_radar or look.worth >= _best_line(seen).bits):
@@ -377,6 +389,27 @@ func _best_line(seen: Array) -> Dictionary:
 			var bits := _bits(answers, sample.size())
 			if bits > best.bits:
 				best = {"start": cells[c], "dir": _heading_dir(h), "bits": bits}
+	return best
+
+
+## The rocket worth most: {start, dir, worth}, weighed like a lookout: its answer plus two bits for a sure hit.
+func _best_rocket(seen: Array) -> Dictionary:
+	var best := {}
+	var sample := _sample(seen)
+	var headings := dims.size() * 2
+	for c in cells.size():
+		for h in headings:
+			if hop[c * headings + (h ^ 1)] >= 0:
+				continue  # not on the edge this heading enters from
+			var answers := {}
+			for s in sample:
+				var at := c
+				while at >= 0 and s[0][at] == 0:
+					at = hop[at * headings + h]
+				answers[at] = answers.get(at, 0) + 1  # -1: it met nothing
+			var worth: float = _bits(answers, sample.size()) + 2.0 * (1.0 - answers.get(-1, 0) / float(sample.size()))
+			if best.is_empty() or worth > best.worth:
+				best = {"start": cells[c], "dir": _heading_dir(h), "worth": worth}
 	return best
 
 

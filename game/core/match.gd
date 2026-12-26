@@ -5,12 +5,12 @@ extends RefCounted
 ## logged, and the log plus the seed rebuild the same match exactly: see `replay`.
 
 const Board := preload("res://core/board.gd")
-const FORMAT := 4
+const FORMAT := 5
 
 var rules: Resource  # match_rules.gd
 var rng_seed: int
 var rng := RandomNumberGenerator.new()
-var sides: Array = []  # {board, fleet: ship lengths, weapons, ammo: shots left to each ship, in fleet order, rays: [{start, dir, exit, exit_dir, echo, path, dropped}]}
+var sides: Array = []  # {board, fleet: ship lengths, weapons, ammo: shots left to each ship, in fleet order, rays: [{start, dir, exit, exit_dir, echo, path, dropped, rocket}]}
 var turn := 0
 var winner := -1  # -1 while the match is on
 var commands: Array = []  # accepted commands, JSON-friendly (plain int arrays)
@@ -20,7 +20,7 @@ func _init(p_rules: Resource, p_seed: int) -> void:
 	rules = p_rules
 	rng_seed = p_seed
 	rng.seed = p_seed
-	var shots := {"missile": rules.missiles, "radar": rules.radars, "lookout": rules.lookouts}
+	var shots: Dictionary = rules.shots()
 	for i in 2:
 		var own: bool = i == 1 and not rules.enemy_fleet.is_empty()
 		var weapons := Array(rules.enemy_weapons if own else rules.weapons)
@@ -49,9 +49,9 @@ func fleet_ready(side: int) -> bool:
 	return sides[side].board.ships.size() == sides[side].fleet.size()
 
 
-## Shots a side can still fire: {missile, radar, lookout}. Sunk ships do not count.
+## Shots a side can still fire: {missile, radar, lookout, rocket}. Sunk ships do not count.
 func arsenal(side: int) -> Dictionary:
-	var out := {"missile": 0, "radar": 0, "lookout": 0}
+	var out := {"missile": 0, "radar": 0, "lookout": 0, "rocket": 0}
 	var ships: Array = sides[side].board.ships
 	for i in ships.size():
 		if not ships[i].is_sunk():
@@ -59,10 +59,10 @@ func arsenal(side: int) -> Dictionary:
 	return out
 
 
-## Shots that can still damage a ship: a lookout comes down in a missile.
+## Shots that can still damage a ship: all but the radars (a lookout comes down in a missile).
 func strikes(side: int) -> int:
 	var left := arsenal(side)
-	return left.missile + left.lookout
+	return left.missile + left.lookout + left.rocket
 
 
 ## Missiles that went down with the ships of a side.
@@ -106,6 +106,8 @@ func apply(c: Dictionary) -> Dictionary:
 			return _missile(c)
 		"radar":
 			return _radar(c)
+		"rocket":
+			return _rocket(c)
 	push_error("Unknown command %s" % c)
 	return {}
 
@@ -136,13 +138,19 @@ func fire_lookout(cell: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
 	return apply({"type": "lookout", "cell": Array(cell), "dir": Array(dir)})
 
 
-## Fires what a player or the AI chose: {weapon, cell} for a missile, {weapon, start, dir} for a radar, {weapon, cell, dir} for a lookout.
+func fire_rocket(start: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
+	return apply({"type": "rocket", "start": Array(start), "dir": Array(dir)})
+
+
+## Fires what a player or the AI chose: {weapon, cell} for a missile, {weapon, start, dir} for a radar or a rocket, {weapon, cell, dir} for a lookout.
 func play(move: Dictionary) -> Dictionary:
 	match move.weapon:
 		"radar":
 			return fire_radar(move.start, move.dir)
 		"lookout":
 			return fire_lookout(move.cell, move.dir)
+		"rocket":
+			return fire_rocket(move.start, move.dir)
 	return fire_missile(move.cell)
 
 
@@ -152,7 +160,7 @@ func to_dict() -> Dictionary:
 		"format": FORMAT,
 		"seed": rng_seed,
 		"rules": {"size": Array(rules.size), "fleet": Array(rules.fleet), "weapons": Array(rules.weapons), "enemy_fleet": Array(rules.enemy_fleet), "enemy_weapons": Array(rules.enemy_weapons),
-			"missiles": rules.missiles, "radars": rules.radars, "lookouts": rules.lookouts},
+			"missiles": rules.missiles, "radars": rules.radars, "lookouts": rules.lookouts, "rockets": rules.rockets},
 		"commands": commands,
 		"winner": winner,
 	}
@@ -168,6 +176,7 @@ static func from_dict(d: Dictionary):
 	r.missiles = int(d.rules.missiles)
 	r.radars = int(d.rules.radars)
 	r.lookouts = int(d.rules.lookouts)
+	r.rockets = int(d.rules.rockets)
 	return replay(r, int(d.seed), d.commands)
 
 
@@ -193,15 +202,48 @@ func _missile(c: Dictionary) -> Dictionary:
 	if c.type == "lookout" and not opp.board.in_bounds(opp.board._offset(cell, _v(c.dir), 1)):
 		return {}  # it would look straight off the board
 	me.ammo[shooter] -= 1
-	var result: String = opp.board.fire_missile(cell)
-	var event := {"weapon": c.type, "side": turn, "cell": cell, "result": result}
-	if result == "sunk":  # the wreck shows which weapon it carried
-		for i in opp.board.ships.size():
-			if opp.board.ships[i].cells.has(cell):
-				event.lost = opp.weapons[i]
-	elif result == "miss" and c.type == "lookout":
+	var event := _strike(cell)
+	event.merge({"weapon": c.type, "side": turn})
+	if event.result == "miss" and c.type == "lookout":
 		event.merge(_cast(cell, _v(c.dir), true))
 	return _log(c, _end_turn(event))
+
+
+## A rocket skims straight in from the edge, past the cells already hit, and strikes the first hull it meets.
+## No `cell` in the event: it met nothing, the whole line is empty.
+func _rocket(c: Dictionary) -> Dictionary:
+	var me: Dictionary = sides[turn]
+	var board = sides[1 - turn].board
+	var start := _v(c.start)
+	var dir := _v(c.dir)
+	var shooter := _shooter("rocket")
+	if is_over() or shooter < 0 or not board.in_bounds(start) or board.in_bounds(board._offset(start, dir, -1)):
+		return {}
+	me.ammo[shooter] -= 1
+	var path: Array[PackedInt32Array] = []
+	var pos := start
+	while board.in_bounds(pos):
+		path.append(pos)
+		if board.occupied.has(pos) and not board.shots.has(pos):
+			break
+		pos = board._offset(pos, dir, 1)
+	var struck: bool = board.in_bounds(pos)
+	# For the chart it is a ray that goes straight through, or one that never comes out.
+	me.rays.append({"start": start, "dir": dir, "exit": path[-1], "exit_dir": dir, "echo": -1 if struck else 0, "path": path, "dropped": false, "rocket": true})
+	var event := _strike(pos) if struck else {"result": "miss"}
+	event.merge({"weapon": "rocket", "side": turn, "start": start, "dir": dir, "path": path})
+	return _log(c, _end_turn(event))
+
+
+## A shot lands on a cell: {cell, result}, and the weapon lost if a ship went down: the wreck shows it.
+func _strike(cell: PackedInt32Array) -> Dictionary:
+	var opp: Dictionary = sides[1 - turn]
+	var out := {"cell": cell, "result": opp.board.fire_missile(cell)}
+	if out.result == "sunk":
+		for i in opp.board.ships.size():
+			if opp.board.ships[i].cells.has(cell):
+				out.lost = opp.weapons[i]
+	return out
 
 
 func _radar(c: Dictionary) -> Dictionary:

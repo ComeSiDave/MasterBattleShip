@@ -227,3 +227,52 @@ func test_bigger_ships_carry_more_and_take_it_down_with_them() -> void:
 		m.turn = 1
 		m.fire_missile(_c(x, 4))
 	expect(m.wasted(0) == 12, "the 2-cell ship falls with its 12 missiles")
+
+
+# --- Rocket ---
+
+func _rocket_match() -> Match:
+	var r: Resource = UNEVEN.duplicate()
+	r.weapons = PackedStringArray(["missile", "radar", "missile", "rocket"])
+	var m := Match.new(r, 1)
+	for side in 2:
+		for i in m.sides[side].fleet.size():
+			m.place_ship(side, _c(0, 2 * i), _c(1, 0))
+	return m
+
+
+func test_a_rocket_strikes_the_first_whole_cell_on_its_line() -> void:
+	var m := _rocket_match()
+	var cells := []
+	for i in 2:
+		m.turn = 0
+		cells.append(m.fire_rocket(_c(9, 2), _c(-1, 0)).cell)
+	expect(cells == [_c(3, 2), _c(2, 2)], "the bow, then past it, got %s" % [cells])
+	expect(m.arsenal(0).rocket == m.rules.rockets * 3 - 2, "one shot each")
+
+
+func test_a_rocket_that_meets_nothing_clears_the_line() -> void:
+	var m := _rocket_match()
+	var e := m.fire_rocket(_c(9, 0), _c(0, 1))
+	expect(e.result == "miss" and not e.has("cell") and e.path.size() == 10 and m.turn == 1, "the whole column is empty")
+	expect(m.sides[1].board.shots.is_empty(), "no missile fell")
+	var ai := AI.new(UNEVEN.size, m.sides[1].fleet, 2)
+	ai.observe(e)
+	expect(ai.empty.size() == 10, "and the AI knows it")
+
+
+func test_rocket_refusals() -> void:
+	var m := _rocket_match()
+	expect(m.fire_rocket(_c(5, 5), _c(1, 0)).is_empty(), "only from the edge")
+	expect(m.fire_rocket(_c(0, 5), _c(0, 1)).is_empty(), "and only inwards")
+	m.fire_missile(_c(9, 9))
+	expect(m.fire_rocket(_c(0, 5), _c(1, 0)).is_empty(), "side 1 has no rocket ship")
+
+
+func test_ai_rockets_are_legal_and_survive_the_log() -> void:
+	var move: Dictionary = AI.new(UNEVEN.size, [2], 0).choose({"missile": 0, "rocket": 1})
+	expect(move.weapon == "rocket" and move.start[0] == 0, "with only rockets left it fires one")
+	var m := _ai_match(12, _rocket_match().rules)
+	expect(m.is_over() and m.commands.any(func(c): return c.type == "rocket"), "played to the end with rockets")
+	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	expect(_snapshot(back) == _snapshot(m), "rockets survive the log")

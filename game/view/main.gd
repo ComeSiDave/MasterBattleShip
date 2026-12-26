@@ -1,6 +1,6 @@
 extends Control
 ## Campaign, free match against the AI, or two players on one device. Tap a cell: missile. Tap the edge: radar.
-## The lookout has its own button: then tap a cell, and one of the arrows around it.
+## The lookout has its own button: then tap a cell, and one of the arrows around it. So has the rocket: then tap the edge.
 ## The rules live in core/match.gd: this script only shows the match and turns taps into commands.
 
 const Match := preload("res://core/match.gd")
@@ -12,8 +12,8 @@ const RULES := preload("res://data/default_rules.tres")
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
 const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale \\", "diagonale /"]
 
-const WEAPON_NAMES := {"missile": "missile", "radar": "radar", "lookout": "vedetta"}
-const WEAPON_LETTERS := {"missile": "M", "radar": "R", "lookout": "V"}
+const WEAPON_NAMES := {"missile": "missile", "radar": "radar", "lookout": "vedetta", "rocket": "razzo"}
+const WEAPON_LETTERS := {"missile": "M", "radar": "R", "lookout": "V", "rocket": "Z"}
 const DIR_NAMES := {Vector2i(1, 0): "destra", Vector2i(-1, 0): "sinistra", Vector2i(0, 1): "il basso", Vector2i(0, -1): "l'alto"}
 
 const LANDSCAPE := Vector2i(1152, 648)
@@ -45,6 +45,7 @@ var own_side: BoxContainer
 var bar: Control
 var restart_button := Button.new()
 var lookout_button := Button.new()
+var rocket_button := Button.new()
 var status := Label.new()
 var ammo_label := Label.new()
 var boards := BoxContainer.new()
@@ -103,16 +104,20 @@ func _ready() -> void:
 	own_box.add_child(own_side)
 	own_box.move_child(own_side, 0)
 	own_title.reparent(own_side)
-	lookout_button.toggle_mode = true
-	lookout_button.toggled.connect(func(_on): target_view.aim = BoardView.NO_AIM; _refresh())
-	own_side.add_child(lookout_button)
+	var special := ButtonGroup.new()  # one weapon in hand at a time
+	special.allow_unpress = true
+	for button in [lookout_button, rocket_button]:
+		button.toggle_mode = true
+		button.button_group = special
+		button.toggled.connect(func(_on): target_view.aim = BoardView.NO_AIM; _refresh())
+		own_side.add_child(button)
 	restart_button.pressed.connect(_on_restart)
 	own_side.add_child(restart_button)
 
 	target_view.cell_pressed.connect(_on_target)
 	target_view.edge_pressed.connect(func(start, dir):
 		if not lookout_button.button_pressed:  # half way through a lookout, the edge would be a slip of the finger
-			_human_move({"weapon": "radar", "start": start, "dir": dir}))
+			_human_move({"weapon": "rocket" if rocket_button.button_pressed else "radar", "start": start, "dir": dir}))
 	target_view.arrow_pressed.connect(func(dir):
 		_human_move({"weapon": "lookout", "cell": PackedInt32Array([target_view.aim.x, target_view.aim.y]), "dir": dir}))
 	own_view.cell_pressed.connect(_on_place)
@@ -144,6 +149,7 @@ func _continue() -> void:
 			_show_hangar()
 		"play":
 			_start(campaign.rules(), true, Campaign.LEVELS[level].ai_level)
+			_resume(campaign.duel)
 		"repair":
 			_show_repairs()
 		"won":
@@ -163,7 +169,7 @@ func _show_repairs() -> void:
 	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, ancora in volo", "free": false})
 	items += campaign.lost.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, abbattuta: ripara", "free": true})
 	items += campaign.spoils.map(func(s): return {"ship": s, "text": _card(s) + "\nNemica: cattura", "free": true})
-	fleet_screen.open("Livello %d vinto!" % (level + 1), "Hai %d riparazioni: usale sulle tue navi o su quelle nemiche. Le navi che lasci qui non tornano.\n\n%s" % [Campaign.REPAIRS, _briefing(level + 1)], items, Campaign.REPAIRS, false, "Livello %d" % (level + 2))
+	fleet_screen.open("Livello %d vinto!" % (level + 1), "Hai %d riparazioni: usale sulle tue navi o su quelle nemiche. Le navi che lasci qui non tornano.\n\n%s" % [Campaign.REPAIRS[level], _briefing(level + 1)], items, Campaign.REPAIRS[level], false, "Livello %d" % (level + 2))
 	_then(func(picked): campaign.repair(picked.map(func(i): return items[i].ship)))
 
 
@@ -182,7 +188,7 @@ func _then(action: Callable, go_on := true) -> void:
 
 
 func _card(ship: Dictionary) -> String:
-	var shots: int = ship.length * {"missile": RULES.missiles, "radar": RULES.radars, "lookout": RULES.lookouts}[ship.weapon]
+	var shots: int = ship.length * RULES.shots()[ship.weapon]
 	return "Nave %s da %d · %d colpi" % [WEAPON_NAMES[ship.weapon], ship.length, shots]
 
 
@@ -202,13 +208,35 @@ func _on_restart() -> void:
 	if level < 0:
 		_new_game(players[1].ai != null)
 	else:
+		campaign.keep({})
 		_continue()
+
+
+## Plays a saved match again up to where it was, telling the AI what it had seen.
+func _resume(d: Dictionary) -> void:
+	if d.get("format") != Match.FORMAT or Match.from_dict(d).to_dict().rules != m.to_dict().rules:
+		return  # none, or saved before the level changed: it starts over
+	m = Match.new(m.rules, int(d.seed))
+	for c in d.commands:
+		var e := m.apply(c)
+		if e.get("side") == 1:
+			players[1].ai.observe(e)
+	phase = Phase.PLAY
+	status.text = "Partita ripresa: tocca a te."
+	_refresh()
+	target_view.settle()
+	own_view.settle()
+
+
+## Saves the match in progress, whenever the turn comes back to the player.
+func _keep() -> void:
+	if level >= 0:
+		campaign.keep(m.to_dict())
 
 
 func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	m = Match.new(rules, randi())
-	lookout_button.set_pressed_no_signal(false)
-	target_view.aim = BoardView.NO_AIM
+	_put_away()
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
 	if vs_ai:
 		players = [{"name": "Tu", "ai": null}, {"name": "IA", "ai": AI.new(rules.size, m.sides[0].fleet, ai)}]
@@ -240,13 +268,23 @@ func _on_ready() -> void:
 	if players[1].ai == null:
 		_pass_to(players[0], "inizia la partita.")
 	else:
+		_keep()
 		status.text = "Tocca a te: una cella per il missile, il bordo per il radar."
 		_refresh()
 
 
 # --- Turns ---
 
+## Back to the plain missile.
+func _put_away() -> void:
+	lookout_button.set_pressed_no_signal(false)
+	rocket_button.set_pressed_no_signal(false)
+	target_view.aim = BoardView.NO_AIM
+
+
 func _on_target(cell: PackedInt32Array) -> void:
+	if rocket_button.button_pressed:  # it starts from the edge: a cell would be a slip of the finger
+		return
 	if not lookout_button.button_pressed:
 		_human_move({"weapon": "missile", "cell": cell})
 	elif not m.sides[1 - m.turn].board.shots.has(cell):
@@ -262,8 +300,7 @@ func _human_move(move: Dictionary) -> void:
 		return
 	var message := _fire(move)
 	if message != "":
-		lookout_button.set_pressed_no_signal(false)
-		target_view.aim = BoardView.NO_AIM
+		_put_away()
 		_after_move(message)
 
 
@@ -281,12 +318,15 @@ func _fire(move: Dictionary) -> String:
 		ray = "è rimasto intrappolato tra le navi" if e.echo < 0 else "è tornato in %d passi" % e.echo if e.echo > 0 else "è uscito da " + _edge_name(_v(e.exit) + _v(e.exit_dir))
 	if e.weapon == "radar":
 		return "%s: radar %d da %s, %s." % [who.name, e.n, _edge_name(_v(e.start) - _v(e.dir)), ray]
+	var from := _edge_name(_v(e.start) - _v(e.dir)) if e.weapon == "rocket" else ""
+	if from != "" and e.result == "miss":
+		return "%s: razzo da %s, nessuna nave su tutta la linea." % [who.name, from]
 	var text: String = {"miss": "a vuoto", "hit": "colpito", "sunk": "colpito e abbattuto"}[e.result]
 	if e.has("lost"):
 		text += ": era una nave " + WEAPON_NAMES[e.lost]
 	if ray != "":
 		text += ". Il raggio %d verso %s %s" % [e.n, DIR_NAMES[_v(e.dir)], ray]
-	return "%s: %s su %s, %s." % [who.name, WEAPON_NAMES[e.weapon], _name(e.cell), text]
+	return "%s: %s su %s, %s." % [who.name, WEAPON_NAMES[e.weapon] + (" da " + from if from != "" else ""), _name(e.cell), text]
 
 
 func _after_move(message: String) -> void:
@@ -300,6 +340,7 @@ func _after_move(message: String) -> void:
 	elif players[1].ai == null:
 		_pass_to(next, "tocca a te.", message)
 	else:
+		_keep()
 		status.text = message
 		_refresh()
 
@@ -309,6 +350,8 @@ func _finish(message: String) -> void:
 	status.text = message
 	if level >= 0 and m.winner == 0:  # saved now: the app may close on the last shot
 		campaign.win(m.sides[0].board.ships.map(func(s): return s.is_sunk()))
+	elif level >= 0:
+		campaign.keep({})
 	print("Match saved: ", ProjectSettings.globalize_path(m.save()))
 	_refresh()
 	var ended := m
@@ -369,6 +412,7 @@ func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
 	lookout_button.visible = phase == Phase.PLAY and m.sides[_viewer()].weapons.has("lookout")
+	rocket_button.visible = phase == Phase.PLAY and m.sides[_viewer()].weapons.has("rocket")
 	_arrange_own()
 	target_box.visible = not placing_phase
 	if placing_phase:
@@ -400,15 +444,19 @@ func _refresh() -> void:
 	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
 	lookout_button.disabled = left.lookout == 0
 	lookout_button.text = "Annulla" if lookout_button.button_pressed else "Vedetta: %d" % left.lookout
+	rocket_button.disabled = left.rocket == 0
+	rocket_button.text = "Annulla" if rocket_button.button_pressed else "Razzo: %d" % left.rocket
 	restart_button.text = _restart_text()
 	ammo_label.text = ("Missili: %d\nRadar: %d\n\n%s\nMissili: %d" if not own_box.vertical else "  Missili: %d · Radar: %d · %s, missili: %d") % [left.missile, left.radar, players[1 - v].name, theirs]
 	target_title.remove_theme_color_override("font_color")
 	if phase == Phase.OVER:
-		target_title.text = "Flotta di %s svelata — M: missili · R: radar" % players[1 - v].name + (" · V: vedette" if m.sides[1 - v].weapons.has("lookout") else "")
+		target_title.text = "Flotta di %s svelata — M: missili · R: radar" % players[1 - v].name + (" · V: vedette" if m.sides[1 - v].weapons.has("lookout") else "") + (" · Z: razzi" if m.sides[1 - v].weapons.has("rocket") else "")
 		own_title.text = "Vince %s" % players[m.winner].name if players[1].ai == null else "Hai vinto!" if m.winner == 0 else "Hai perso"
 		ammo_label.text = "%s\n\nMissili rimasti — %s: %d · %s: %d\n" % [_why(), players[v].name, mine, players[1 - v].name, theirs]
 	elif phase == Phase.PLAY and lookout_button.button_pressed:
 		target_title.text = "Vedetta: tocca la cella dove cade" if target_view.aim == BoardView.NO_AIM else "Vedetta: tocca una freccia, è lì che guarda"
+	elif phase == Phase.PLAY and rocket_button.button_pressed:
+		target_title.text = "Razzo: tocca il bordo, colpisce la prima nave sulla linea"
 	elif phase == Phase.PLAY and mini(mine, theirs) <= LOW:
 		target_title.text = "Missili quasi finiti — %s: %d · %s: %d" % [players[v].name, mine, players[1 - v].name, theirs]
 		target_title.add_theme_color_override("font_color", WARNING)
@@ -459,7 +507,7 @@ func _marks(side: int) -> Array:
 
 func _mark(ray: Dictionary, n: int) -> Dictionary:
 	var dir := _v(ray.dir)
-	return {"in": _v(ray.start) - (Vector2i.ZERO if ray.dropped else dir), "dir": Vector2(dir), "out": _v(ray.exit) + _v(ray.exit_dir), "away": Vector2(_v(ray.exit_dir)), "n": n, "echo": ray.echo, "path": ray.path}
+	return {"in": _v(ray.start) - (Vector2i.ZERO if ray.dropped else dir), "dir": Vector2(dir), "out": _v(ray.exit) + _v(ray.exit_dir), "away": Vector2(_v(ray.exit_dir)), "n": n, "echo": ray.echo, "path": ray.path, "rocket": ray.has("rocket")}
 
 
 ## Ink text and dark ink buttons on map paper.

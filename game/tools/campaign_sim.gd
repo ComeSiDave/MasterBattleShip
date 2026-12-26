@@ -20,7 +20,7 @@ func _init() -> void:
 	var lost := 0  # ships of the player down in the matches won: what the repairs are for
 	var wins := 0
 	var turns := 0
-	var used := {"missile": 0, "radar": 0, "lookout": 0}
+	var used := {"missile": 0, "radar": 0, "lookout": 0, "rocket": 0}
 	var ends := {"sunk": 0, "disarmed": 0, "dry": 0}
 	for game in range(first, first + games):
 		var m := Match.new(rules, 1000 + game)
@@ -40,6 +40,6 @@ func _init() -> void:
 			wins += 1
 			lost += m.sides[0].board.ships.filter(func(s): return s.is_sunk()).size()
 		ends[m.defeat()] += 1
-	print("%s | %d matches | player wins %d%% | %.1f turns | player fires %.1f missiles, %.1f radars, %.1f lookouts | ends %s | ships lost when winning %.1f" % [
-		" ".join(a), games, 100 * wins / games, float(turns) / games, used.missile / float(games), used.radar / float(games), used.lookout / float(games), ends, float(lost) / maxi(wins, 1)])
+	print("%s | %d matches | player wins %d%% | %.1f turns | player fires %.1f missiles, %.1f radars, %.1f lookouts, %.1f rockets | ends %s | ships lost when winning %.1f" % [
+		" ".join(a), games, 100 * wins / games, float(turns) / games, used.missile / float(games), used.radar / float(games), used.lookout / float(games), used.rocket / float(games), ends, float(lost) / maxi(wins, 1)])
 	quit()

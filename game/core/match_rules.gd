@@ -10,7 +10,12 @@ extends Resource
 @export var missiles := 6
 @export var radars := 2
 @export var lookouts := 2
+@export var rockets := 4
 
 @export_group("Campaign level")
 @export var title := ""
 @export var ai_level := 2
+
+
+func shots() -> Dictionary:
+	return {"missile": missiles, "radar": radars, "lookout": lookouts, "rocket": rockets}

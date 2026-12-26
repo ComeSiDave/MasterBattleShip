@@ -29,16 +29,20 @@ func test_losses_and_repairs_carry_over() -> void:
 	expect(c.rules().fleet == PackedInt32Array([4, 5, Campaign.LEVELS[0].enemy_fleet[0]]), "survivor, repaired and captured")
 	expect(c.rules().enemy_fleet == Campaign.LEVELS[1].enemy_fleet, "against the fleet of level 2")
 	c.win([false, false, true])
+	var prey: Dictionary = c.spoils.filter(func(s): return s.weapon == "rocket")[0]
+	c.repair([prey])
+	expect(c.level == 2 and c.rules().weapons[-1] == "rocket", "the captured rocket flies level 3")
+	c.win([false, true, false])
 	expect(c.stage == "won" and c.ships.size() == 2, "the campaign is won")
 	_forget()
 
 
 func test_every_stage_survives_a_restart() -> void:
 	var c := _started()
-	for step in [func(): pass, func(): c.win([true, false, false]), func(): c.repair([c.lost[0]]), func(): c.win([false, false, false])]:
+	for step in [func(): pass, func(): c.win([true, false, false]), func(): c.repair([c.lost[0]]), func(): c.keep({"seed": 1.0}), func(): c.win([false, false, false])]:
 		step.call()
 		var again := Campaign.new(PATH)
-		for key in ["stage", "level", "ships", "lost", "spoils"]:
+		for key in ["stage", "level", "ships", "lost", "spoils", "duel"]:
 			expect(again.get(key) == c.get(key), "%s after reopening at stage %s: %s" % [key, c.stage, again.get(key)])
 	_forget()
 
@@ -60,5 +64,6 @@ func test_a_broken_save_starts_over() -> void:
 func test_level_data_is_sound() -> void:
 	for l in Campaign.LEVELS:
 		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_weapons.has("missile") and l.title != "", "a fleet that can fight: " + l.title)
+	expect(Campaign.REPAIRS.size() == Campaign.LEVELS.size() - 1, "repairs after every level but the last")
 	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").all(func(s): return s.length == 5), "the radar flies on the biggest ship")
 	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").size() < Campaign.START, "no choice leaves a fleet with radars alone")

@@ -65,7 +65,7 @@ var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
 var weapons: Array = []  # of each ship of the board, for its look
 var tags := {}  # ship -> short text on a paper slip
-var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells}; a lookout ray has `in` on the board
+var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells, rocket: whether it is a rocket}; a lookout ray has `in` on the board
 var aim := NO_AIM  # the cell a lookout is aimed at: arrows around it choose where it looks
 
 
@@ -95,6 +95,13 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	_stir()
 	queue_redraw()
 	wrecks.queue_redraw()
+
+
+## Takes what the board shows as long past: a match picked up again must not explode all at once.
+func settle() -> void:
+	clock += OPEN_TIME + HEAL_TIME
+	for ship in falls:
+		falls[ship] = 1.0
 
 
 func _gui_input(event: InputEvent) -> void:
@@ -128,7 +135,7 @@ func _draw() -> void:
 	var marked := {}
 	for ray in rays:
 		marked[ray["in"]] = true
-		if _beam_age(ray) >= 0.0:
+		if _beam_age(ray) >= 0.0 and ray.echo >= 0:
 			marked[ray.out] = true
 	for x in w:
 		_label(Vector2i(x, -1), LETTERS[x], marked)
@@ -456,10 +463,11 @@ func _draw_mark(ray: Dictionary) -> void:
 		_write(_rect(ray["in"]).get_center() - inward * cell_size * 0.06, str(ray.echo), 20, INK)
 		return
 	_fitting(0, TURNS.find(inward), ray["in"], _ray_color(ray))
-	_write(_rect(ray["in"]).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+	var name: String = "Z" if ray.rocket else ROMAN[(ray.n - 1) % ROMAN.size()]
+	_write(_rect(ray["in"]).get_center(), name, 12, CREAM)
 	if out and ray.echo >= 0:
 		_fitting(0, TURNS.find(ray.away), ray.out, _ray_color(ray))
-		_write(_rect(ray.out).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+		_write(_rect(ray.out).get_center(), name, 12, CREAM)
 
 
 ## The lookout about to drop: its cell, and an arrow for each way it can look.
