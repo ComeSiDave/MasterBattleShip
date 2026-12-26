@@ -17,7 +17,7 @@ const HOLE := 0.62  # radius of a hole, in cells
 const WOUND := 0.75  # of the one that shows a ship
 const LONE := 0.36  # and of the one of a lone hit
 const OPEN_TIME := 3.0  # seconds before the vapour starts to close a hole, and to finish
-const HEAL_TIME := 5.0
+const HEAL_TIME := 10.0
 const WRECK_GAP := 0.85  # a wreck stays in sight: this much of its hole never closes
 const HOLLOW := 0.4  # a burning cell stays a hollow in the clouds, closed at the bottom
 const LIVE_FPS := 20.0  # the clouds move slowly: no need to redraw them at full speed
@@ -61,6 +61,7 @@ var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
+var tags := {}  # ship -> short text on a paper slip
 var rays: Array = []  # {in, out: Vector2i in the margin, n: number, echo: steps, path: cells}
 
 
@@ -157,6 +158,8 @@ func _draw() -> void:
 		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
 		if frame < BOOM[2]:
 			_draw_book(self, BOOM, frame, _center(cell))
+	for ship in tags:
+		_draw_tag(ship, tags[ship])
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
 	for ray in rays:
@@ -382,6 +385,17 @@ func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
 	var c := _center(cell) + (Vector2(0.72, -0.8) * zoom + Vector2(-0.22, 0.25)) * cell_size  # mostly inside its own cell
 	_draw_book(self, SMOKE, frame, c + Vector2(0.1, 0.2) * cell_size * zoom, zoom, Color(0.0, 0.12, 0.16, 0.22))
 	_draw_book(self, SMOKE, frame, c, zoom, tint)
+
+
+## ponytail: plain slips of paper; icons come with the HUD.
+func _draw_tag(ship, text: String) -> void:
+	var size := int(cell_size * 0.62)
+	var area := Vector2(FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + cell_size * 0.3, cell_size * 0.72)
+	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
+	var slip := Rect2(c - area / 2, area)
+	draw_rect(slip, CREAM)
+	draw_rect(slip, INK, false, 1.0)
+	draw_string(FONT, c + Vector2(-area.x / 2, FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_CENTER, area.x, size, INK if text[0] == "M" else Color("2a5f8f"))
 
 
 ## White corners around the last missile.

@@ -6,5 +6,6 @@
 script = ExtResource("1")
 size = PackedInt32Array(10, 10)
 fleet = PackedInt32Array(5, 4, 3, 3, 2)
-missiles = 45
-radars = 8
+weapons = PackedStringArray("missile", "radar", "missile", "radar", "missile")
+missiles = 15
+radars = 4

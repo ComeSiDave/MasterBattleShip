@@ -22,6 +22,8 @@ uniform vec2 wind = vec2(0.64, -0.77);  // direction only
 uniform float px = 64.0;  // side of a cell
 
 varying float smoky;  // 1 dense smoke, 0 cloud
+varying float whole;  // 1 a full puff; below, it is eaten away in shreds
+varying vec2 grain;  // where to read the shreds
 
 const vec2 TO_LIGHT = vec2(-0.62, -0.78);  // top left, like everything else
 
@@ -50,15 +52,17 @@ float height(vec2 p) {
 
 void vertex() {
 	smoky = 0.0;
+	whole = 1.0;
+	grain = UV * 5.0 + INSTANCE_CUSTOM.zw * 37.0;
 	float kind = floor(INSTANCE_CUSTOM.x + 0.5);
 	UV.y = 1.0 - UV.y;  // a QuadMesh stands upside down in 2D
 	UV = (UV + vec2(mod(kind, 4.0), floor(kind / 4.0))) / vec2(4.0, 2.0);
 	if (INSTANCE_CUSTOM.y > 1.5) {
 		int n = int(INSTANCE_CUSTOM.y - 1.5);
 		vec4 source = n < source_count ? sources[n] : vec4(0.0);
-		float age = fract(now / 13.0 + INSTANCE_CUSTOM.z);
+		float age = fract(now / 22.0 + INSTANCE_CUSTOM.z);
 		float side = INSTANCE_CUSTOM.w - 0.5;  // across the plume: -0.5 is towards the light
-		float far = 1.45 * pow(age, 0.85);
+		float far = 1.45 * (1.0 - pow(1.0 - age, 1.7));  // bursts out, then slows down
 		vec2 at = wind * (far - 0.15) + vec2(-wind.y, wind.x) * side * -(0.25 + 0.6 * far);
 		float grown = 0.42 + 0.75 * sqrt(age);
 		if (source.z < 0.0) {
@@ -67,12 +71,12 @@ void vertex() {
 			side = dot(at, -TO_LIGHT);
 			grown = 0.95;
 		}
-		grown *= smoothstep(0.0, 0.12, age) * (1.0 - 0.6 * smoothstep(0.8, 1.0, age));
+		grown *= smoothstep(0.0, 0.12, age);
 		VERTEX = (source.xy + at * abs(source.z) + (MODEL_MATRIX * vec4(VERTEX, 0.0, 0.0)).xy / px * abs(source.z) * grown) * px;
 		float spent = source.z < 0.0 ? 0.0 : smoothstep(0.38, 0.9, age);  // smoke ends up as cloud
 		smoky = 1.0 - spent;
 		COLOR.rgb *= mix(soot(source.w) * (1.1 - 0.9 * side), vec3(0.80, 0.91, 0.93), spent);
-		COLOR.a *= 1.0 - smoothstep(0.75, 1.0, age);
+		whole = 1.0 - smoothstep(0.6, 1.0, age);
 	} else {
 	vec2 home = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xy / px;
 	vec2 corner = (MODEL_MATRIX * vec4(VERTEX, 0.0, 1.0)).xy / px - home;
@@ -83,7 +87,7 @@ void vertex() {
 	float grown = 1.0;
 	vec3 tint = vec3(0.45, 0.66, 0.72);  // valley floor
 	if (high >= 0.0) {
-		grown = high == 0.0 ? 1.0 : smoothstep(high - 0.02, high + 0.14, h);
+		grown = high == 0.0 ? 1.0 : smoothstep(high - 0.06, high + 0.24, h);
 		grown *= 1.0 - smoothstep(high + 0.45, high + 0.55, h);  // buried ones are not drawn
 	}
 	if (grown > 0.0 && high >= 0.0) {
@@ -96,8 +100,8 @@ void vertex() {
 		tint = lit < 0.5 ? mix(tint, vec3(0.80, 0.91, 0.93), lit * 2.0) : mix(vec3(0.80, 0.91, 0.93), vec3(1.12, 1.08, 1.0), lit * 2.0 - 1.0);
 	}
 	COLOR.rgb *= tint;
-	COLOR.a *= smoothstep(0.0, 0.6, grown);  // it condenses out of thin air, already almost full size
-	corner *= grown > 0.0 ? 0.6 + 0.4 * grown : 0.0;
+	COLOR.a *= smoothstep(0.0, 0.85, grown);  // it thickens out of thin air, already almost full size
+	corner *= grown > 0.0 ? 0.85 + 0.15 * grown : 0.0;
 
 	vec2 shove = vec2(0.0);
 	float weight = 0.0;
@@ -137,12 +141,28 @@ void vertex() {
 	}
 	room = clamp(room, 0.0, 1.0);
 	corner *= room;
-	COLOR.a *= smoothstep(0.0, 0.45, room);
+	whole = smoothstep(0.0, 0.6, room);
 	VERTEX = (moved + corner + shove * (high < 0.0 ? 0.4 : 0.85 + 0.25 * high)) * px;
 	}
 }
 
+float hash(vec2 p) {
+	vec3 q = fract(vec3(p.xyx) * 0.1031);
+	q += dot(q, q.yzx + 33.33);
+	return fract((q.x + q.y) * q.z);
+}
+
+float noise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = smoothstep(0.0, 1.0, fract(p));
+	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0)), f.x), f.y);
+}
+
 void fragment() {
+	if (whole < 0.99) {
+		float shreds = 0.65 * noise(grain) + 0.35 * noise(grain * 2.7);
+		COLOR.a *= smoothstep(0.0, 0.3, shreds - 0.85 + whole * 1.15);
+	}
 	float relief = texture(TEXTURE, UV).g;
 	COLOR.rgb *= mix(1.0, 0.35 + 2.0 * pow(relief, 5.0), smoky);  // dark smoke needs a stronger relief to show it
 }

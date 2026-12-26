@@ -168,13 +168,15 @@ func _fire_missile(cell: PackedInt32Array) -> String:
 	if players[side].ai:
 		players[side].ai.observe_missile(cell, e.result)
 	var text: String = {"miss": "a vuoto", "hit": "colpito", "sunk": "colpito e abbattuto"}[e.result]
+	if e.has("lost"):
+		text += ": era una nave " + e.lost
 	return "%s: missile su %s, %s." % [players[side].name, _name(cell), text]
 
 
 func _fire_radar(start: PackedInt32Array, dir: PackedInt32Array) -> String:
 	var side := m.turn
-	if m.sides[side].ammo.radar == 0:
-		status.text = "Radar esauriti: usa i missili."
+	if m.arsenal(side).radar == 0:
+		status.text = "Nessun radar: navi abbattute o scariche. Usa i missili."
 		return ""
 	var e := m.fire_radar(start, dir)
 	if e.is_empty():
@@ -192,11 +194,11 @@ func _after_move(message: String) -> void:
 		if m.sides[1 - m.winner].board.all_sunk():
 			_finish("%s %s vince!" % [message, won])
 		else:
-			_finish("%s %s ha finito i missili: vince %s." % [message, players[1 - m.winner].name, won])
+			_finish("%s %s non ha più missili: vince %s." % [message, players[1 - m.winner].name, won])
 		return
 	var next: Dictionary = players[m.turn]
 	if next.ai:
-		var move: Dictionary = next.ai.choose(m.sides[m.turn].ammo)
+		var move: Dictionary = next.ai.choose(m.arsenal(m.turn))
 		var reply := ""
 		if move.weapon == "radar":
 			reply = _fire_radar(move.start, move.dir)
@@ -263,23 +265,36 @@ func _refresh() -> void:
 	if placing_phase:
 		var board = m.sides[placing].board
 		own_view.setup(board, [], true)
+		own_view.tags = _tags(placing)
 		own_title.text = "%s: posiziona la flotta" % players[placing].name
 		var placed: int = board.ships.size()
 		rotate_button.text = "Direzione: " + ORIENTATION_NAMES[orientation]
 		ready_button.disabled = placed < RULES.fleet.size()
 		ammo_label.text = ""
-		status.text = "Nave da %d caselle: tocca la cella di partenza." % RULES.fleet[placed] if placed < RULES.fleet.size() else "Flotta pronta: premi Pronto."
+		status.text = "Nave %s da %d caselle: tocca la cella di partenza." % [RULES.weapons[placed], RULES.fleet[placed]] if placed < RULES.fleet.size() else "Flotta pronta: premi Pronto."
 		own_view.queue_redraw()
 		return
 	var v := _viewer()
 	var me: Dictionary = m.sides[v]
 	target_view.setup(m.sides[1 - v].board, _marks(v), phase == Phase.OVER)
 	own_view.setup(me.board, _marks(1 - v), true)
+	own_view.tags = _tags(v)
+	var left := m.arsenal(v)
 	target_title.text = "Flotta di %s — cella: missile · bordo: radar" % players[1 - v].name
 	own_title.text = "La tua flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
-	ammo_label.text = ("Missili: %d\nRadar: %d" if not own_box.vertical else "  Missili: %d · Radar: %d") % [me.ammo.missile, me.ammo.radar]
+	ammo_label.text = ("Missili: %d\nRadar: %d" if not own_box.vertical else "  Missili: %d · Radar: %d") % [left.missile, left.radar]
 	target_view.queue_redraw()
 	own_view.queue_redraw()
+
+
+## What each ship of `side` still afloat carries, and how many shots it has left: M missiles, R radars.
+func _tags(side: int) -> Dictionary:
+	var out := {}
+	var ships: Array = m.sides[side].board.ships
+	for i in ships.size():
+		if not ships[i].is_sunk():
+			out[ships[i]] = "%s %d" % ["M" if RULES.weapons[i] == "missile" else "R", m.sides[side].ammo[i]]
+	return out
 
 
 ## Edge markers for the rays `side` fired: the margin cell where each one entered and left.
