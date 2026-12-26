@@ -3,9 +3,11 @@ extends Control
 
 signal cell_pressed(cell: PackedInt32Array)
 signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
+signal arrow_pressed(dir: PackedInt32Array)  # one of the arrows around `aim`
 
 const CELL := 36  # full size; line widths and fonts are drawn for this size
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const NO_AIM := Vector2i(-9, -9)
 const INK := Color("0e2c34")
 const CREAM := Color("f6ead0")
 const CloudDeck := preload("res://view/cloud_deck.gd")
@@ -62,7 +64,8 @@ var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
 var tags := {}  # ship -> short text on a paper slip
-var rays: Array = []  # {in, out: Vector2i in the margin, n: number, echo: steps, path: cells}
+var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells}; a lookout ray has `in` on the board
+var aim := NO_AIM  # the cell a lookout is aimed at: arrows around it choose where it looks
 
 
 func _init() -> void:
@@ -101,7 +104,9 @@ func _gui_input(event: InputEvent) -> void:
 	var h: int = board.dims[1]
 	var in_x := p.x >= 0 and p.x < w
 	var in_y := p.y >= 0 and p.y < h
-	if in_x and in_y:
+	if in_x and in_y and TURNS.has(Vector2(p - aim)):
+		arrow_pressed.emit(PackedInt32Array([p.x - aim.x, p.y - aim.y]))
+	elif in_x and in_y:
 		cell_pressed.emit(PackedInt32Array([p.x, p.y]))
 	elif in_y and p.x == -1:
 		edge_pressed.emit(PackedInt32Array([0, p.y]), PackedInt32Array([1, 0]))
@@ -164,6 +169,8 @@ func _draw() -> void:
 		_draw_last(board.shots.keys().back())
 	for ray in rays:
 		_draw_mark(ray)
+	if aim != NO_AIM:
+		_draw_aim()
 
 
 ## Layers under the grid: frame, random land, what is below the clouds, clouds with holes.
@@ -425,8 +432,8 @@ func _gusts() -> Array:
 			continue
 		for i in ray.path.size():
 			var at := _center(ray.path[i])
-			var into: Vector2 = _inward(ray["in"]) if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
-			var away: Vector2 = -_inward(ray.out) if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
+			var into: Vector2 = ray.dir if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
+			var away: Vector2 = ray.away if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
 			var turned := into != away
 			gusts.append([at / cell_size - Vector2.ONE, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
 	for cell in board.shots:
@@ -439,8 +446,10 @@ func _gusts() -> Array:
 ## What a ray leaves on the frame. It came home: a brass hook with the steps there and back.
 ## It left elsewhere: two pointers of the same colour and roman number, inwards and outwards.
 func _draw_mark(ray: Dictionary) -> void:
-	var inward := _inward(ray["in"])
+	var inward: Vector2 = ray.dir
 	var out := _beam_age(ray) >= 0.0
+	if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(ray["in"]):  # a lookout on the clouds: a slip to read it on
+		draw_rect(_rect(ray["in"]), Color(CREAM, 0.85))
 	if ray.echo > 0 and out:
 		_fitting(1, TURNS.find(inward), ray["in"])
 		# The hook is open outwards, so its number sits a little out of the centre.
@@ -448,9 +457,20 @@ func _draw_mark(ray: Dictionary) -> void:
 		return
 	_fitting(0, TURNS.find(inward), ray["in"], _ray_color(ray))
 	_write(_rect(ray["in"]).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
-	if out:
-		_fitting(0, TURNS.find(-_inward(ray.out)), ray.out, _ray_color(ray))
+	if out and ray.echo >= 0:
+		_fitting(0, TURNS.find(ray.away), ray.out, _ray_color(ray))
 		_write(_rect(ray.out).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+
+
+## The lookout about to drop: its cell, and an arrow for each way it can look.
+func _draw_aim() -> void:
+	draw_rect(_rect(aim), Color(CREAM, 0.55))
+	draw_rect(_rect(aim), INK, false, 3)
+	for i in 4:
+		var cell := aim + Vector2i(TURNS[i])
+		if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(cell):
+			draw_rect(_rect(cell), Color(CREAM, 0.8))
+			_fitting(0, i, cell, RAY_COLORS[0])
 
 
 ## Direction from a margin cell into the board.

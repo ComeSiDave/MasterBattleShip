@@ -12,6 +12,8 @@ const ROUNDS := 5
 const ENOUGH := 300
 const CHASE := 1.5  # how much a cell beside an open hit is worth, against its odds alone
 const KEEP := 4
+const TRAPPED := -1  # the answer of a lookout ray that never leaves
+const LOOKS := 12  # cells weighed for a lookout
 const STRICT := 2.5  # how unlikely a fleet becomes for each clue it fails to explain
 
 ## Fire a radar when its answer is worth this many bits, plus two for a sure hit given up.
@@ -49,15 +51,33 @@ func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
 		_build_tables()
 
 
-## Returns {"weapon": "missile", "cell": c} or {"weapon": "radar", "start": s, "dir": d}.
+## Returns {"weapon": "missile", "cell": c}, {"weapon": "radar", "start": s, "dir": d} or {"weapon": "lookout", "cell": c, "dir": d}.
 func choose(ammo: Dictionary) -> Dictionary:
+	var move := _choose(ammo)
+	if move.weapon == "missile" and ammo.get("missile", 1) == 0:  # only lookouts left: they strike like missiles
+		move.weapon = "lookout"
+		for h in dims.size() * 2:
+			if _in_bounds(_add(move.cell, _heading_dir(h))):
+				move.dir = _heading_dir(h)
+	return move
+
+
+func _choose(ammo: Dictionary) -> Dictionary:
 	if level >= 2 or (level == 1 and rng.randf() < 0.5):
-		var move := _deduce(ammo.get("radar", 0) > 0)
+		var move := _deduce(ammo.get("radar", 0) > 0, ammo.get("lookout", 0) > 0)
 		if not move.is_empty():
 			return move
 	if level >= 1 and not open_hits.is_empty():
 		return {"weapon": "missile", "cell": _target()}
 	return {"weapon": "missile", "cell": _pick(cells.filter(_is_unknown))}
+
+
+## Learns from the event of its own shot, as the match returns it.
+func observe(e: Dictionary) -> void:
+	if e.has("result"):
+		observe_missile(e.cell, e.result)
+	if e.has("exit"):
+		observe_ray(e.start, e.dir, e.exit, e.exit_dir, e.echo)
 
 
 func observe_missile(cell: PackedInt32Array, result: String) -> void:
@@ -106,7 +126,8 @@ func observe_ray(start: PackedInt32Array, dir: PackedInt32Array, exit: PackedInt
 		for i in c.size():
 			if dir[i] != 0:
 				c[i] = exit[i]
-	if id.has(c) and exit_dir != dir:
+	# A lookout ray thrown back past its own cell says "somewhere ahead": no single cell to point at.
+	if id.has(c) and exit_dir != dir and (echo > 0 or exit_dir != _scale(dir, -1)):
 		hints[id[c]] = true
 		rays[-1].hint = id[c]
 
@@ -159,9 +180,9 @@ func _placement(start: PackedInt32Array, s: int, length: int) -> Dictionary:
 
 
 ## Walks through whole fleets, preferring those that explain every hit, miss and ray, and fires at the
-## cell most of them share, or sends the radar whose answer would tell them apart best.
+## cell most of them share, or sends the radar or the lookout whose answer would tell them apart best.
 ## Returns {} if no fleet fits what is known.
-func _deduce(has_radar: bool) -> Dictionary:
+func _deduce(has_radar: bool, has_lookout := false) -> Dictionary:
 	var hits := {}
 	for c in open_hits:
 		hits[id[c]] = true
@@ -234,6 +255,10 @@ func _deduce(has_radar: bool) -> Dictionary:
 		var ties := int(hints.has(c))  # a tie goes to the cell a ray points at
 		if _is_unknown(cells[c]) and (target < 0 or counts[c] * 2 + ties > counts[target] * 2 + int(hints.has(target))):
 			target = c
+	if has_lookout and hits.is_empty():  # a missile that also looks around: worth its hit plus its answer
+		var look := _best_look(seen, counts)
+		if not look.is_empty() and (not has_radar or look.worth >= _best_line(seen).bits):
+			return {"weapon": "lookout", "cell": look.cell, "dir": look.dir}
 	if has_radar and hits.is_empty():
 		var line := _best_line(seen)
 		if line.bits >= radar_bits + 2.0 * minf(1.0, float(counts[target]) / seen.size()):
@@ -310,7 +335,7 @@ func _clue(ray: Dictionary) -> Array:
 	for w in sunk_ships.slice(ray.fallen):
 		for k in w.length:
 			flying[id[_add(w.start, _scale(w.step, k))]] = steps.find(w.step)
-	return [id[ray.start], _heading(ray.dir), _answer(id[ray.exit], _heading(ray.exit_dir), ray.echo), flying, ray.get("hint", -1)]
+	return [id[ray.start], _heading(ray.dir), _answer(id[ray.exit], _heading(ray.exit_dir), ray.echo) if ray.echo >= 0 else TRAPPED, flying, ray.get("hint", -1)]
 
 
 ## What a radar tells: where it left, which way, and the steps if it came home.
@@ -330,16 +355,16 @@ func _trace(at: PackedInt32Array, ships: Array, cell: int, heading: int, flying:
 		var next := hop[cell * headings + h]
 		if next < 0:
 			return _answer(cell, h, i + 2 if cell == first and h == heading ^ 1 else 0)
+		if next == first and h == heading:
+			return TRAPPED
 		cell = next
-	return -1
+	return TRAPPED
 
 
 ## The radar whose answer splits the likely fleets best: {start, dir, bits}.
 func _best_line(seen: Array) -> Dictionary:
 	var best := {"bits": -1.0}
-	var sample := seen
-	if seen.size() > 40:
-		sample = range(40).map(func(i): return seen[i * seen.size() / 40])
+	var sample := _sample(seen)
 	var headings := dims.size() * 2
 	for c in cells.size():
 		for h in headings:
@@ -349,12 +374,42 @@ func _best_line(seen: Array) -> Dictionary:
 			for s in sample:
 				var a := _trace(s[0], s[1], c, h, {})
 				answers[a] = answers.get(a, 0) + 1
-			var bits := 0.0
-			for n in answers.values():
-				bits -= n / float(sample.size()) * log(n / float(sample.size())) / log(2)
+			var bits := _bits(answers, sample.size())
 			if bits > best.bits:
 				best = {"start": cells[c], "dir": _heading_dir(h), "bits": bits}
 	return best
+
+
+## The best lookout among the likeliest cells: {cell, dir, worth}. A sure hit is worth two bits, as for the radar.
+func _best_look(seen: Array, counts: PackedInt32Array) -> Dictionary:
+	var best := {}
+	var sample := _sample(seen)
+	var likely := range(cells.size()).filter(func(c): return _is_unknown(cells[c]))
+	likely.sort_custom(func(a, b): return counts[a] > counts[b])
+	for c in likely.slice(0, LOOKS):
+		for h in dims.size() * 2:
+			if hop[c * dims.size() * 2 + h] < 0:
+				continue
+			var answers := {}
+			for s in sample:
+				var a := -2 if s[0][c] != 0 else _trace(s[0], s[1], c, h, {})  # -2: a hit, no ray
+				answers[a] = answers.get(a, 0) + 1
+			var worth: float = _bits(answers, sample.size()) + 2.0 * answers.get(-2, 0) / sample.size()
+			if best.is_empty() or worth > best.worth:
+				best = {"cell": cells[c], "dir": _heading_dir(h), "worth": worth}
+	return best
+
+
+func _sample(seen: Array) -> Array:
+	return seen if seen.size() <= 40 else range(40).map(func(i): return seen[i * seen.size() / 40])
+
+
+## Entropy of a count of answers: how much hearing one of them tells.
+func _bits(answers: Dictionary, total: int) -> float:
+	var bits := 0.0
+	for n in answers.values():
+		bits -= n / float(total) * log(n / float(total)) / log(2)
+	return bits
 
 
 func _heading(dir: PackedInt32Array) -> int:

@@ -93,3 +93,15 @@ func test_random_fleet_fits_rules() -> void:
 		for i in 10:
 			var t := b.trace_ray(PackedInt32Array([i, 9]), UP)
 			expect(t.path.size() < 1000, "ray terminates (seed %d)" % seed)
+
+
+func test_ray_from_inside_can_be_trapped() -> void:
+	var board := Board.new(PackedInt32Array([10, 10]))
+	board.place_ship(PackedInt32Array([2, 3]), PackedInt32Array([0, 1]), 3)
+	board.place_ship(PackedInt32Array([6, 3]), PackedInt32Array([0, 1]), 3)
+	expect(board.trace_ray(PackedInt32Array([4, 4]), PackedInt32Array([1, 0])).echo == -1, "bounces between two walls for ever")
+	var ai := preload("res://core/ai.gd").new(PackedInt32Array([10, 10]), [3, 3], 2)
+	ai.rng.seed = 1
+	ai.observe({"cell": PackedInt32Array([4, 4]), "result": "miss", "start": PackedInt32Array([4, 4]), "dir": PackedInt32Array([1, 0]), "exit": PackedInt32Array([3, 4]), "exit_dir": PackedInt32Array([1, 0]), "echo": -1})
+	var c: PackedInt32Array = ai.choose({}).cell
+	expect(c[1] == 4 or c[0] == 4, "the AI looks for the ships that trapped it, not elsewhere: %s" % [c])

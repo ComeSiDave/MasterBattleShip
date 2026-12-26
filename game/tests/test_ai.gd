@@ -101,3 +101,9 @@ func test_deduction_joins_hits_and_echo() -> void:
 	for i in 5:
 		var c: PackedInt32Array = ai.choose({}).cell
 		expect((c[0] == 3) != (c[1] == 3) and c[0] >= 3, "follows the hull, not a diagonal")
+
+
+func test_ray_thrown_back_past_a_lookout_points_nowhere() -> void:
+	var ai := AI.new(SIZE, FLEET, 2)
+	ai.observe({"cell": _cell(4, 4), "result": "miss", "start": _cell(4, 4), "dir": _cell(1, 0), "exit": _cell(0, 4), "exit_dir": _cell(-1, 0), "echo": 0})
+	expect(ai.rays.size() == 1 and ai.hints.is_empty(), "the exit cell is not where the ship is")

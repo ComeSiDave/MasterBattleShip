@@ -90,7 +90,8 @@ func all_sunk() -> bool:
 
 ## Follows a radar ray entering the board at `start` with direction `dir`.
 ## Returns {exit: last cell inside, exit_dir: direction it leaves with, path: cells visited,
-## echo: steps from the edge and back if it came home, else 0}.
+## echo: steps from the edge and back if it came home, -1 if it never leaves, else 0}.
+## Only a ray that starts inside the board can be trapped: it bounces between hulls back to where it began.
 func trace_ray(start: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
 	var pos := start
 	var d := dir
@@ -104,6 +105,8 @@ func trace_ray(start: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
 		if not in_bounds(next):
 			var home := pos == start and d == _offset(dir, dir, -2)
 			return {"exit": pos, "exit_dir": d, "path": path, "echo": path.size() + 1 if home else 0}
+		if next == start and d == dir:
+			return {"exit": pos, "exit_dir": d, "path": path, "echo": -1}
 		pos = next
 	push_error("Ray did not leave the board")
 	return {"exit": pos, "exit_dir": d, "path": path, "echo": 0}

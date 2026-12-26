@@ -1,0 +1,17 @@
+[gd_resource type="Resource" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://core/match_rules.gd" id="1"]
+
+[resource]
+script = ExtResource("1")
+size = PackedInt32Array(10, 10)
+fleet = PackedInt32Array(5, 4, 2, 3)
+weapons = PackedStringArray("missile", "radar", "missile", "lookout")
+enemy_fleet = PackedInt32Array(5, 4, 3, 2)
+enemy_weapons = PackedStringArray("missile", "radar", "radar", "missile")
+missiles = 15
+radars = 4
+lookouts = 4
+title = "La vedetta"
+intro = "Lancia la vedetta su una cella e scegli una direzione. Se colpisce, è un missile. Se manca, da lì parte un raggio radar."
+ai_level = 2

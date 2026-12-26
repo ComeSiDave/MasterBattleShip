@@ -6,11 +6,11 @@ const RULES := preload("res://data/default_rules.tres")
 
 
 ## Two deductive AIs play a whole match through commands only.
-func _ai_match(match_seed: int) -> Match:
-	var m := Match.new(RULES, match_seed)
+func _ai_match(match_seed: int, rules: Resource = RULES) -> Match:
+	var m := Match.new(rules, match_seed)
 	m.place_random(0)
 	m.place_random(1)
-	var ais := [AI.new(RULES.size, Array(RULES.fleet), 2), AI.new(RULES.size, Array(RULES.fleet), 2)]
+	var ais := [AI.new(rules.size, m.sides[1].fleet, 2), AI.new(rules.size, m.sides[0].fleet, 2)]
 	for i in 2:
 		ais[i].rng.seed = match_seed + i
 	for step in 1000:
@@ -18,11 +18,7 @@ func _ai_match(match_seed: int) -> Match:
 			break
 		var side := m.turn
 		var move: Dictionary = ais[side].choose(m.arsenal(side))
-		if move.weapon == "radar":
-			var e := m.fire_radar(move.start, move.dir)
-			ais[side].observe_ray(move.start, move.dir, e.exit, e.exit_dir, e.echo)
-		else:
-			ais[side].observe_missile(move.cell, m.fire_missile(move.cell).result)
+		ais[side].observe(m.play(move))
 	return m
 
 
@@ -147,3 +143,71 @@ func test_the_damaged_ship_fires_first() -> void:
 	m.fire_missile(PackedInt32Array([0, 4]))  # side 1 hits ship 2 of side 0
 	m.fire_missile(PackedInt32Array([9, 8]))
 	expect(m.sides[0].ammo[2] == RULES.missiles - 1, "the shot at risk goes first")
+
+
+# --- Lookout and fleets that differ ---
+
+const LEVEL_2 := preload("res://data/level_2.tres")
+
+
+func _c(x: int, y: int) -> PackedInt32Array:
+	return PackedInt32Array([x, y])
+
+
+## Side 1 of level 2 lies on rows 0, 2, 4, 6 from column A; side 0 the same way.
+func _level_2() -> Match:
+	var m := Match.new(LEVEL_2, 1)
+	for side in 2:
+		for i in m.sides[side].fleet.size():
+			expect(m.place_ship(side, _c(0, 2 * i), _c(1, 0)), "ship placed")
+	return m
+
+
+func test_a_lookout_that_misses_sends_a_ray_from_its_cell() -> void:
+	var m := _level_2()
+	var e := m.fire_lookout(_c(3, 5), _c(0, -1))  # C4-D4-E4 above is a ship: thrown back down
+	expect(e.result == "miss" and e.n == 1, "a miss with a numbered ray")
+	expect(e.exit == _c(3, 9) and e.exit_dir == _c(0, 1), "bounced on the row above and left from the bottom, got %s" % [e])
+	expect(m.arsenal(0).lookout == LEVEL_2.lookouts - 1 and m.turn == 1, "one shot, one turn")
+
+
+func test_a_lookout_that_hits_is_a_plain_missile() -> void:
+	var m := _level_2()
+	var e := m.fire_lookout(_c(0, 0), _c(1, 0))
+	expect(e.result == "hit" and not e.has("exit") and m.sides[0].rays.is_empty(), "a hit, no ray")
+
+
+func test_lookout_refusals() -> void:
+	var m := _level_2()
+	expect(m.fire_lookout(_c(9, 9), _c(1, 0)).is_empty(), "cannot look straight off the board")
+	m.fire_missile(_c(9, 9))
+	expect(m.fire_lookout(_c(5, 5), _c(1, 0)).is_empty(), "side 1 has no lookout ship")
+	expect(m.commands.size() == 9, "refusals are not logged")
+
+
+func test_lookouts_alone_keep_a_side_in_the_match() -> void:
+	var rules: Resource = LEVEL_2.duplicate()
+	rules.missiles = 1
+	rules.lookouts = 1
+	var m := Match.new(rules, 1)
+	m.place_random(0)
+	m.place_random(1)
+	for x in 2:  # the two missile ships are empty now
+		m.turn = 0
+		m.fire_missile(_c(x, 9))
+	expect(not m.is_over() and m.strikes(0) == 1, "a lookout can still strike")
+	m.turn = 0
+	expect(m.fire_lookout(_c(5, 9), _c(1, 0)).winner == 1, "after the last one it is over")
+
+
+func test_ai_with_only_lookouts_fires_them() -> void:
+	var ai := AI.new(LEVEL_2.size, [2], 0)
+	var move: Dictionary = ai.choose({"missile": 0, "radar": 0, "lookout": 1})
+	expect(move.weapon == "lookout" and ai._in_bounds(ai._add(move.cell, move.dir)), "a legal lookout")
+
+
+func test_level_2_replays_from_json() -> void:
+	var m := _ai_match(12, LEVEL_2)
+	expect(m.is_over() and m.commands.any(func(c): return c.type == "lookout"), "played to the end with lookouts")
+	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	expect(_snapshot(back) == _snapshot(m), "different fleets and lookouts survive the log")
