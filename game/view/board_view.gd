@@ -10,6 +10,7 @@ const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const NO_AIM := Vector2i(-9, -9)
 const INK := Color("0e2c34")
 const CREAM := Color("f6ead0")
+const Armory := preload("res://view/armory.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
 const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
@@ -38,6 +39,7 @@ const MARKS := preload("res://assets/marks.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const BEAM_SPEED := 10.0  # cells per second
+const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const WAKE_TIME := 2.2  # seconds the clouds take to close behind the radar
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
@@ -64,8 +66,13 @@ var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
 var weapons: Array = []  # of each ship of the board, for its look
-var tags := {}  # ship -> short text on a paper slip
+var tags := {}  # ship -> [weapon, short text] on a paper slip
 var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells, rocket: whether it is a rocket}; a lookout ray has `in` on the board
+var parried := {}  # cells where the flak stopped a shot: a ship is there, still whole
+var lines: Array = []  # {axis, at}: columns and rows where a ship of this board was heard
+var touched := NO_AIM  # the last cell or edge tapped, and when: it answers the finger at once
+var touched_at := -INF
+var first := NO_AIM  # the first cell of a salvo, waiting for the second
 var aim := NO_AIM  # the cell a lookout is aimed at: arrows around it choose where it looks
 
 
@@ -108,6 +115,9 @@ func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
 		return
 	var p := Vector2i((event.position / cell_size).floor()) - Vector2i.ONE
+	touched = p
+	touched_at = clock
+	queue_redraw()
 	var w: int = board.dims[0]
 	var h: int = board.dims[1]
 	var in_x := p.x >= 0 and p.x < w
@@ -159,26 +169,34 @@ func _draw() -> void:
 	var hits: Array = board.shots.keys().filter(func(c): return board.shots[c] == "hit" and not fallen.has(c))
 	if show_ships:  # hidden ships burn below the clouds, see _draw_wrecks
 		for cell in hits:
-			if clock - booms[[board, cell]] > 0.3:
+			if clock - booms.get([board, cell], clock) > 0.3:
 				_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
 	for cell in board.shots:  # what is left once the clouds have closed: a cross in ink, or black smoke
-		var age: float = clock - booms[[board, cell]]
+		var age: float = clock - booms.get([board, cell], clock)
 		if board.shots[cell] == "miss":
 			_draw_cross(cell, age - OPEN_TIME)
 		elif age > 0.3 and show_ships and not fallen.has(cell):
 			_draw_smoke(cell, 0.65, Color(0.34, 0.33, 0.34))
 	for cell in hits:
-		var frame := int((clock - booms[[board, cell]]) * BOOM[3])
+		var frame := int((clock - booms.get([board, cell], clock)) * BOOM[3])
 		if frame < BOOM[2]:
 			_draw_book(self, BOOM, frame, _center(cell))
+	for cell in parried:
+		_draw_known(cell)
+	for line in lines:
+		_draw_line(line)
 	for ship in tags:
-		_draw_tag(ship, tags[ship])
+		_draw_tag(ship, tags[ship][0], tags[ship][1])
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
 	for ray in rays:
 		_draw_mark(ray)
 	if aim != NO_AIM:
 		_draw_aim()
+	if first != NO_AIM:
+		draw_rect(_rect(first), Color(CREAM, 0.55))
+		draw_texture_rect(Armory.ICONS.missile, _rect(first).grow(-cell_size * 0.12), false, INK)
+	_draw_touch()
 
 
 ## Layers under the grid: frame, random land, what is below the clouds, clouds with holes.
@@ -277,7 +295,7 @@ func _process(delta: float) -> void:
 	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
 	if flying or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
-	if falling or flying or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if falling or flying or clock - touched_at < TOUCH_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -401,24 +419,54 @@ func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
 	_draw_book(self, SMOKE, frame, c, zoom, tint)
 
 
-## ponytail: plain slips of paper; icons come with the HUD.
-func _draw_tag(ship, text: String) -> void:
+## A slip of paper with the symbol of the weapon and the shots left.
+func _draw_tag(ship, weapon: String, text: String) -> void:
 	var size := int(cell_size * 0.62)
-	var area := Vector2(FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x + cell_size * 0.3, cell_size * 0.72)
+	var side := cell_size * 0.72
+	var words := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
+	var area := Vector2(side * 1.15 + words + (cell_size * 0.12 if text != "" else 0.0), side)
 	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
 	var slip := Rect2(c - area / 2, area)
 	draw_rect(slip, CREAM)
 	draw_rect(slip, INK, false, 1.0)
-	draw_string(FONT, c + Vector2(-area.x / 2, FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_CENTER, area.x, size, INK if text[0] == "M" else Color("2a5f8f"))
+	draw_texture_rect(Armory.ICONS[weapon], Rect2(slip.position + Vector2(side * 0.12, side * 0.05), Vector2.ONE * side * 0.9), false, INK)
+	draw_string(FONT, slip.position + Vector2(side * 1.08, side / 2 + FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, INK)
+
+
+## A ship is here, but the flak stopped the shot.
+func _draw_known(cell: PackedInt32Array) -> void:
+	var slip := _rect(Vector2i(cell[0], cell[1])).grow(-cell_size * 0.08)
+	draw_rect(slip, Color(CREAM, 0.85))
+	draw_rect(slip, INK, false, 1.5)
+	draw_texture_rect(Armory.ICONS.flak, slip.grow(-cell_size * 0.04), false, INK)
+
+
+## A ship was heard in this column or row: its letter or number, at both ends, is noted in red.
+func _draw_line(line: Dictionary) -> void:
+	for end in [-1, board.dims[1 - line.axis]]:
+		var cell := Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at)
+		draw_rect(_rect(cell).grow(-1), CREAM)
+		draw_rect(_rect(cell).grow(-1), RAY_COLORS[0], false, 2)
+		_write(_rect(cell).get_center(), LETTERS[line.at] if line.axis == 0 else str(line.at + 1), 19, RAY_COLORS[0])
+
+
+## Brackets that close on the cell under the finger.
+func _draw_touch() -> void:
+	var t := (clock - touched_at) / TOUCH_TIME
+	if t < 1.0:
+		_brackets(_rect(touched).get_center(), lerpf(1.1, 0.5, ease(t, 0.3)), Color(RAY_COLORS[0], 1.0 - t * t))
 
 
 ## White corners around the last missile.
 func _draw_last(cell: PackedInt32Array) -> void:
-	var c := _center(cell)
+	_brackets(_center(cell), 0.5, Color.WHITE)
+
+
+func _brackets(c: Vector2, reach: float, color: Color) -> void:
 	for corner in [Vector2(1, 1), Vector2(1, -1), Vector2(-1, 1), Vector2(-1, -1)]:
-		var p: Vector2 = c + corner * cell_size * 0.5
+		var p: Vector2 = c + corner * cell_size * reach
 		var arm := cell_size * 0.28
-		draw_polyline(PackedVector2Array([p - Vector2(corner.x * arm, 0), p, p - Vector2(0, corner.y * arm)]), Color.WHITE, maxf(1.5, cell_size * 0.08))
+		draw_polyline(PackedVector2Array([p - Vector2(corner.x * arm, 0), p, p - Vector2(0, corner.y * arm)]), color, maxf(1.5, cell_size * 0.08))
 
 
 ## Seconds since the beam left the board, negative while it is still travelling.
@@ -463,11 +511,17 @@ func _draw_mark(ray: Dictionary) -> void:
 		_write(_rect(ray["in"]).get_center() - inward * cell_size * 0.06, str(ray.echo), 20, INK)
 		return
 	_fitting(0, TURNS.find(inward), ray["in"], _ray_color(ray))
-	var name: String = "Z" if ray.rocket else ROMAN[(ray.n - 1) % ROMAN.size()]
-	_write(_rect(ray["in"]).get_center(), name, 12, CREAM)
+	_name_mark(ray, ray["in"])
 	if out and ray.echo >= 0:
 		_fitting(0, TURNS.find(ray.away), ray.out, _ray_color(ray))
-		_write(_rect(ray.out).get_center(), name, 12, CREAM)
+		_name_mark(ray, ray.out)
+
+
+func _name_mark(ray: Dictionary, cell: Vector2i) -> void:
+	if ray.rocket:
+		draw_texture_rect(Armory.ICONS.rocket, _rect(cell).grow(-cell_size * 0.24), false, CREAM)
+	else:
+		_write(_rect(cell).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
 
 
 ## The lookout about to drop: its cell, and an arrow for each way it can look.

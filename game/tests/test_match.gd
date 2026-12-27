@@ -18,7 +18,9 @@ func _ai_match(match_seed: int, rules: Resource = RULES) -> Match:
 			break
 		var side := m.turn
 		var move: Dictionary = ais[side].choose(m.arsenal(side))
-		ais[side].observe(m.play(move))
+		var e := m.play(move)
+		ais[side].observe(e)
+		ais[1 - side].overhear(e)
 	return m
 
 
@@ -29,7 +31,7 @@ func _snapshot(m: Match) -> String:
 		var fleet := []
 		for ship in s.board.ships:
 			fleet.append([Array(ship.cells), ship.hits.keys()])
-		parts.append([fleet, s.board.shots, s.ammo, s.rays])
+		parts.append([fleet, s.board.shots, s.ammo, s.rays, s.parried, s.lines])
 	parts.append([m.turn, m.winner])
 	return var_to_str(parts)
 
@@ -276,3 +278,74 @@ func test_ai_rockets_are_legal_and_survive_the_log() -> void:
 	expect(m.is_over() and m.commands.any(func(c): return c.type == "rocket"), "played to the end with rockets")
 	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
 	expect(_snapshot(back) == _snapshot(m), "rockets survive the log")
+
+
+# --- Salvo and defences ---
+
+## Side 0 carries missiles, a salvo and a radar; side 1 missiles, flak and a listener.
+func _guarded_match() -> Match:
+	var r: Resource = RULES.duplicate()
+	r.fleet = PackedInt32Array([4, 2, 5])
+	r.weapons = PackedStringArray(["missile", "salvo", "radar"])
+	r.enemy_fleet = PackedInt32Array([4, 3, 4])
+	r.enemy_weapons = PackedStringArray(["missile", "flak", "listener"])
+	var m := Match.new(r, 1)
+	for side in 2:
+		for i in 3:
+			m.place_ship(side, _c(0, 2 * i), _c(1, 0))
+	return m
+
+
+func test_a_salvo_strikes_twice_and_gives_its_row_away() -> void:
+	var m := _guarded_match()
+	m.sides[1].ammo[1] = 0  # no flak
+	m.sides[1].ammo[2] = 0  # no listener
+	var e := m.fire_salvo(_c(0, 0), _c(9, 9))
+	expect(e.result == "hit" and e.more.result == "miss" and m.turn == 1, "two shots, one turn")
+	expect(e.lines == [{"axis": 1, "at": 2}] and m.sides[1].lines.size() == 1, "the enemy knows the row, got %s" % [e])
+	m.turn = 0
+	expect(m.fire_salvo(_c(5, 5), _c(5, 5)).is_empty() and m.fire_salvo(_c(0, 0), _c(5, 5)).is_empty(), "two different cells, both whole")
+	expect(not m.fire_salvo(_c(5, 5), _c(6, 6)).has("lines"), "the second time it tells nothing new")
+
+
+func test_the_flak_stops_hits_until_it_runs_out() -> void:
+	var m := _guarded_match()
+	expect(m.fire_missile(_c(9, 9)).result == "miss" and m.sides[1].ammo[1] == 3, "a miss costs no flak")
+	for i in 3:
+		m.turn = 0
+		expect(m.fire_missile(_c(0, 0)).result == "parried", "stopped")
+	expect(m.sides[1].parried.has(_c(0, 0)) and not m.sides[1].board.shots.has(_c(0, 0)), "whole, but found out")
+	m.turn = 0
+	expect(m.fire_missile(_c(0, 0)).result == "hit" and m.sides[1].parried.is_empty(), "then it goes through")
+
+
+func test_the_listener_hears_a_whole_ship_that_hits() -> void:
+	var m := _guarded_match()
+	m.sides[1].ammo[1] = 0
+	var e := m.fire_missile(_c(0, 0))
+	expect(e.lines == [{"axis": 0, "at": 2}] and m.sides[1].ammo[2] == 3, "the column of the middle of the ship, got %s" % [e])
+	m.fire_missile(_c(0, 0))  # side 1 hits that ship
+	expect(not m.fire_missile(_c(1, 0)).has("lines") and m.sides[1].ammo[2] == 3, "of a ship already hit it tells nothing")
+
+
+func test_the_ai_uses_what_the_defences_tell() -> void:
+	var ai := AI.new(RULES.size, [3], 2)
+	ai.observe({"weapon": "missile", "cell": _c(4, 4), "result": "parried"})
+	expect(ai.choose({"missile": 5}).cell == _c(4, 4), "it fires again where the flak stopped it")
+	ai = AI.new(RULES.size, [3], 2)
+	ai.rng.seed = 3
+	ai.overhear({"lines": [{"axis": 1, "at": 7}]})
+	expect(ai.choose({"missile": 5}).cell[1] in [5, 6, 7, 8, 9], "it looks around the row it heard")
+	var move: Dictionary = AI.new(RULES.size, [2], 0).choose({"missile": 0, "salvo": 1})
+	expect(move.weapon == "salvo" and move.cell != move.other, "with only salvos left it fires one")
+
+
+func test_every_weapon_survives_the_log() -> void:
+	var r: Resource = RULES.duplicate()
+	r.fleet = PackedInt32Array([4, 2, 3, 4, 2])
+	r.weapons = PackedStringArray(["missile", "salvo", "flak", "listener", "rocket"])
+	var m := _ai_match(5, r)
+	expect(m.is_over() and m.commands.any(func(c): return c.type == "salvo"), "played to the end with salvos")
+	expect(m.sides.any(func(s): return not s.lines.is_empty()), "someone was heard")
+	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	expect(_snapshot(back) == _snapshot(m), "salvos and defences survive the log")

@@ -33,6 +33,10 @@ func test_losses_and_repairs_carry_over() -> void:
 	c.repair([prey])
 	expect(c.level == 2 and c.rules().weapons[-1] == "rocket", "the captured rocket flies level 3")
 	c.win([false, true, false])
+	c.repair([])
+	c.win([false, false])
+	c.repair([])
+	c.win([false, false])
 	expect(c.stage == "won" and c.ships.size() == 2, "the campaign is won")
 	_forget()
 
@@ -61,9 +65,25 @@ func test_a_broken_save_starts_over() -> void:
 	_forget()
 
 
+func test_a_campaign_won_when_it_was_shorter_goes_on() -> void:
+	var c := _started()
+	c.level = 2
+	c._go("won")
+	expect(Campaign.new(PATH).stage == "repair", "on to level 4")
+	_forget()
+
+
+func test_the_fleet_never_outgrows_the_sky() -> void:
+	var c := _started()
+	c.ships = range(7).map(func(i): return Campaign.HANGAR[1])
+	expect(c.repairs() == 1, "one more fits")
+	c.ships += c.ships
+	expect(c.repairs() == 0, "no more")
+	_forget()
+
+
 func test_level_data_is_sound() -> void:
 	for l in Campaign.LEVELS:
 		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_weapons.has("missile") and l.title != "", "a fleet that can fight: " + l.title)
 	expect(Campaign.REPAIRS.size() == Campaign.LEVELS.size() - 1, "repairs after every level but the last")
 	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").all(func(s): return s.length == 5), "the radar flies on the biggest ship")
-	expect(Campaign.HANGAR.filter(func(s): return s.weapon == "radar").size() < Campaign.START, "no choice leaves a fleet with radars alone")

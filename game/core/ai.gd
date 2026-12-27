@@ -27,6 +27,8 @@ var offsets: Array
 var steps: Array
 var shot := {}  # cells already targeted by a missile
 var open_hits := {}  # hit cells of ships not sunk yet
+var sure := {}  # cells where the flak stopped a shot: a ship is there, still whole
+var lines := []  # {axis, at}: rows and columns where an enemy ship was heard
 var empty := {}  # cells known to hold no ship
 var rays := []  # every radar observation: {start, dir, exit, exit_dir, echo, fallen: wrecks already down by then}
 var sunk_ships := []  # {start, step, length}: wrecks fall and stop deflecting, but older rays did meet them
@@ -51,12 +53,17 @@ func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
 		_build_tables()
 
 
-## Returns {"weapon": "missile", "cell": c}, {"weapon": "radar" or "rocket", "start": s, "dir": d} or {"weapon": "lookout", "cell": c, "dir": d}.
+## Returns {"weapon": "missile", "cell": c}, {"weapon": "radar" or "rocket", "start": s, "dir": d} {"weapon": "lookout", "cell": c, "dir": d}
+## or {"weapon": "salvo", "cell": c, "other": c}.
 func choose(ammo: Dictionary) -> Dictionary:
-	var move := _choose(ammo)
+	var move := _choose(ammo) if sure.is_empty() else {"weapon": "missile", "cell": sure.keys()[0]}
 	if move.weapon != "missile" or ammo.get("missile", 1) > 0:
 		return move
-	if ammo.get("lookout", 0) == 0:  # only rockets left: along the row of the cell
+	var others := cells.filter(func(c): return not shot.has(c) and c != move.cell)
+	if ammo.get("salvo", 0) > 0 and not others.is_empty():
+		move.weapon = "salvo"
+		move.other = _pick(others)
+	elif ammo.get("lookout", 0) == 0:  # only rockets left: along the row of the cell
 		var start: PackedInt32Array = move.cell.duplicate()
 		start[0] = 0
 		return {"weapon": "rocket", "start": start, "dir": _heading_dir(0)}
@@ -70,7 +77,7 @@ func choose(ammo: Dictionary) -> Dictionary:
 
 func _choose(ammo: Dictionary) -> Dictionary:
 	if level >= 2 or (level == 1 and rng.randf() < 0.5):
-		var move := _deduce(ammo.get("radar", 0) > 0, ammo.get("lookout", 0) > 0, ammo.get("rocket", 0) > 0)
+		var move := _deduce(ammo.get("radar", 0) > 0, ammo.get("lookout", 0) > 0, ammo.get("rocket", 0) > 0, ammo.get("salvo", 0) > 0)
 		if not move.is_empty():
 			return move
 	if level >= 1 and not open_hits.is_empty():
@@ -85,11 +92,22 @@ func observe(e: Dictionary) -> void:
 			empty[c] = true
 	if e.has("cell"):
 		observe_missile(e.cell, e.result)
+	if e.has("more"):
+		observe_missile(e.more.cell, e.more.result)
 	if e.has("exit"):
 		observe_ray(e.start, e.dir, e.exit, e.exit_dir, e.echo)
 
 
+## Learns from the event of an enemy shot: the lines it gave away.
+func overhear(e: Dictionary) -> void:
+	lines.append_array(e.get("lines", []))
+
+
 func observe_missile(cell: PackedInt32Array, result: String) -> void:
+	if result == "parried":
+		sure[cell] = true
+		return
+	sure.erase(cell)
 	shot[cell] = true
 	if result == "miss":
 		empty[cell] = true
@@ -114,6 +132,7 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 			if _in_bounds(n) and not ship.has(n):
 				empty[n] = true
 	fleet.erase(ship.size())
+	lines = lines.filter(func(l): return not ship.keys().any(func(c): return c[l.axis] == l.at))  # most likely it was this one
 	fleets.clear()
 	var wreck := ship.keys()
 	wreck.sort_custom(func(a, b):
@@ -191,7 +210,7 @@ func _placement(start: PackedInt32Array, s: int, length: int) -> Dictionary:
 ## Walks through whole fleets, preferring those that explain every hit, miss and ray, and fires at the
 ## cell most of them share, or sends the radar or the lookout whose answer would tell them apart best.
 ## Returns {} if no fleet fits what is known.
-func _deduce(has_radar: bool, has_lookout := false, has_rocket := false) -> Dictionary:
+func _deduce(has_radar: bool, has_lookout := false, has_rocket := false, has_salvo := false) -> Dictionary:
 	var hits := {}
 	for c in open_hits:
 		hits[id[c]] = true
@@ -275,6 +294,13 @@ func _deduce(has_radar: bool, has_lookout := false, has_rocket := false) -> Dict
 		var line := _best_line(seen)
 		if line.bits >= radar_bits + 2.0 * minf(1.0, float(counts[target]) / seen.size()):
 			return {"weapon": "radar", "start": line.start, "dir": line.dir}
+	if has_salvo:
+		var other := -1
+		for c in cells.size():
+			if c != target and _is_unknown(cells[c]) and (other < 0 or counts[c] > counts[other]):
+				other = c
+		if other >= 0:
+			return {"weapon": "salvo", "cell": cells[target], "other": cells[other]}
 	return {"weapon": "missile", "cell": cells[target]}
 
 
@@ -321,7 +347,7 @@ func _put(f: Dictionary, slot: int, p: Dictionary) -> void:
 	f.ships[slot] = p
 
 
-## How many clues a fleet fails to explain: hits on nothing, ships on empty cells, rays leaving elsewhere.
+## How many clues a fleet fails to explain: hits on nothing, ships on empty cells, no ship where one was heard, rays leaving elsewhere.
 func _unexplained(f: Dictionary, hits: Dictionary, clues: Array) -> int:
 	var wrong := 0
 	for c in hits:
@@ -331,6 +357,9 @@ func _unexplained(f: Dictionary, hits: Dictionary, clues: Array) -> int:
 		for c in p.cells:
 			if not hits.has(c) and not _is_unknown(cells[c]):
 				wrong += 1
+	for l in lines:
+		if not f.ships.any(func(p): return Array(p.cells).any(func(c): return cells[c][l.axis] == l.at)):
+			wrong += 1
 	for clue in clues:
 		if _trace(f.at, f.ships, clue[0], clue[1], clue[3]) != clue[2]:
 			wrong += 1

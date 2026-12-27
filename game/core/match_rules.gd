@@ -1,6 +1,9 @@
 extends Resource
 ## Match setup as data: board size, fleets, the weapon of each ship and its ammo. Campaign levels are .tres files of this.
 
+## Weapons that can still damage a ship: a side without any has lost. The others look (radar) or defend by themselves (flak, listener).
+const STRIKERS := ["missile", "lookout", "rocket", "salvo"]
+
 @export var size := PackedInt32Array([10, 10])
 @export var fleet := PackedInt32Array([5, 4, 3, 3, 2])
 @export var weapons := PackedStringArray(["missile", "radar", "missile", "radar", "missile"])  # one per ship of the fleet
@@ -11,6 +14,9 @@ extends Resource
 @export var radars := 2
 @export var lookouts := 2
 @export var rockets := 4
+@export var salvos := 2
+@export var flaks := 1
+@export var listeners := 1
 
 @export_group("Campaign level")
 @export var title := ""
@@ -18,4 +24,4 @@ extends Resource
 
 
 func shots() -> Dictionary:
-	return {"missile": missiles, "radar": radars, "lookout": lookouts, "rocket": rockets}
+	return {"missile": missiles, "radar": radars, "lookout": lookouts, "rocket": rockets, "salvo": salvos, "flak": flaks, "listener": listeners}
