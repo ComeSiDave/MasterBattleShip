@@ -39,10 +39,10 @@ const SCORCH := preload("res://assets/scorch.png")
 const MARKS := preload("res://assets/marks.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
-const BEAM_SPEED := 10.0  # cells per second
+const ECHO_TIME := 0.7  # seconds from the mark where a ray goes in to the one where it comes out
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
-const WAKE_TIME := 2.2  # seconds the clouds take to close behind the radar
+const WAKE_TIME := 2.2  # seconds the clouds take to settle after a blast
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. The second look is for ships that carry no missiles.
@@ -259,7 +259,7 @@ func _dress_board() -> void:
 	clouds.material.set_shader_parameter("cells", sky)
 
 
-## Everything that moves the clouds now: the wind, the radar, the missiles.
+## Everything that moves the clouds now: the wind and the missiles.
 func _stir() -> void:
 	var holes := _holes()
 	for layer in [land, clouds]:
@@ -305,11 +305,14 @@ func _holes() -> PackedVector4Array:
 func _smoke() -> Array:
 	var smoke := []
 	for ship in board.ships:
-		var fallen: bool = falls.get(ship, 0.0) >= PIERCE
-		for cell in ship.hits:
-			if fallen or not show_ships:
+		if falls.get(ship, 0.0) >= PIERCE:  # a wreck: one plume from its middle, soon just a wisp
+			var since: float = clock - ship.hits.keys().map(func(c): return booms.get([board, c], clock)).max() - PIERCE * FALL_TIME
+			var middle: PackedInt32Array = ship.cells[ship.cells.size() / 2]
+			smoke.append([Vector2(middle[0] + 0.5, middle[1] + 0.5) * scope, smoothstep(0.0, 1.5, since) * lerpf(1.0, 0.45, smoothstep(3.0, 10.0, since)) * scope, 0.6])
+		elif not show_ships:
+			for cell in ship.hits:
 				var on := smoothstep(0.2, 2.5, clock - booms.get([board, cell], clock))
-				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, (1.1 if fallen else 0.9) * on * scope, 0.0])
+				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, 0.9 * on * scope, 0.0])
 	return smoke
 
 
@@ -323,7 +326,7 @@ func _process(delta: float) -> void:
 		if falls[ship] < 1.0:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
-	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
+	var flying := rays.any(func(ray): return _beam_age(ray) < delta)
 	if flying or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
 	if falling or flying or clock - touched_at < TOUCH_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
@@ -502,26 +505,17 @@ func _brackets(c: Vector2, reach: float, color: Color) -> void:
 
 ## Seconds since the beam left the board, negative while it is still travelling.
 func _beam_age(ray: Dictionary) -> float:
-	return clock - beams[[board, ray.n]] - (ray.path.size() + 1) / BEAM_SPEED
+	return clock - beams[[board, ray.n]] - ECHO_TIME
 
 
 func _ray_color(ray: Dictionary) -> Color:
 	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 
 
-## The radar is never drawn: it is a gust that ploughs through the clouds. One gust per cell of its path:
-## [where, in cells of the clouds; when it gets there; direction it blows; whether a hull turns it there].
+## A missile bursts through the clouds: [where, in cells of the clouds; when; direction; whether it bursts].
+## The radar moves nothing: where a ray went is for the player to work out from its two marks.
 func _gusts() -> Array:
 	var gusts := []
-	for ray in rays:
-		if _beam_age(ray) >= WAKE_TIME:
-			continue
-		for i in ray.path.size():
-			var at := _center(ray.path[i])
-			var into: Vector2 = ray.dir if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
-			var away: Vector2 = ray.away if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
-			var turned := into != away
-			gusts.append([(at / cell_size - Vector2.ONE) * scope, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
 	for cell in board.shots:
 		var when: float = booms.get([board, cell], clock)
 		if clock - when < WAKE_TIME:
