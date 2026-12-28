@@ -4,7 +4,9 @@
 
 [resource]
 script = ExtResource("1")
-enemy_fleet = PackedInt32Array(5, 4, 3, 2)
-enemy_weapons = PackedStringArray("radar", "missile", "missile", "rocket")
+size = PackedInt32Array(7, 7)
+enemy_fleet = PackedInt32Array(3, 3, 2)
+enemy_weapons = PackedStringArray("radar", "missile", "missile")
 title = "la squadra"
+story = "Cercano chi ha abbattuto la pattuglia."
 ai_level = 2

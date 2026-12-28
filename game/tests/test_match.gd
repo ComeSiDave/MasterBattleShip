@@ -77,19 +77,24 @@ func test_refused_moves_are_not_logged() -> void:
 	expect(m.turn == 0, "a refused move keeps the turn")
 
 
+## Leaves each ship of side 0 with just these shots.
+func _leave(m: Match, ammo: Array) -> void:
+	m.sides[0].ammo = ammo
+
+
 func test_running_out_of_missiles_loses() -> void:
 	var rules: Resource = RULES.duplicate()
 	var m := Match.new(rules, 3)
 	m.place_random(0)
 	m.place_random(1)
-	m.sides[0].ammo = [1, 0, 1, 0, 1]
+	_leave(m, [{"missile": 1}, {}, {"missile": 1}, {}, {"missile": 1}])
 	var e := {}
-	for x in 3:  # one missile on each of the three missile ships
+	for x in 3:  # one missile on each of three ships
 		e = m.fire_missile(PackedInt32Array([x, 9]))
 		if not m.is_over():
 			m.turn = 0
 	expect(e.winner == 1, "side 0 used its last missile without sinking the fleet: side 1 wins")
-	expect(m.defeat() == "dry", "its missile ships still fly, empty")
+	expect(m.defeat() == "dry", "its ships still fly, empty")
 	expect(m.fire_missile(PackedInt32Array([0, 0])).is_empty(), "no moves after the end")
 
 
@@ -114,29 +119,45 @@ func _sink(m: Match, ship: int) -> Dictionary:
 	for x in RULES.fleet[ship]:
 		e = m.fire_missile(PackedInt32Array([x, 2 * ship]))
 		if not m.is_over():
-			m.fire_missile(PackedInt32Array([9, m.sides[0].board.shots.size()]))  # side 1 misses
+			m.turn = 0  # side 1 passes
 	return e
 
 
-func test_sinking_a_radar_ship_takes_its_radars() -> void:
+func test_every_ship_can_sink_two_and_has_radars() -> void:
+	for length in range(2, 6):
+		var plain: Dictionary = RULES.loadout(length, "missile")
+		var radar: Dictionary = RULES.loadout(length, "radar")
+		expect(plain.missile >= 2 * length and plain.radar > 0, "a ship of %d sinks two and listens" % length)
+		expect(radar.missile == plain.missile and radar.radar == 2 * plain.radar and radar.radar > radar.missile, "a radar ship has more radars than missiles")
+
+
+func test_a_wreck_takes_its_shots_down() -> void:
 	var m := _lined_up(RULES)
+	var before := m.arsenal(1)
 	var e := _sink(m, 1)
-	expect(e.result == "sunk" and e.lost == "radar", "the wreck shows its weapon")
-	expect(m.arsenal(1).radar == RULES.radars * 3, "one radar ship left, with its own ammo")
-	_sink(m, 3)
-	expect(m.arsenal(1).radar == 0, "no radar ship, no radar")
-	m.turn = 1
-	expect(m.fire_radar(PackedInt32Array([0, 9]), PackedInt32Array([1, 0])).is_empty(), "blind: refused")
+	expect(e.result == "sunk" and e.lost == "radar", "the wreck shows its speciality")
+	var gone: Dictionary = RULES.loadout(4, "radar")
+	expect(m.arsenal(1).radar == before.radar - gone.radar, "its radars are gone")
+	expect(m.arsenal(1).radar > 0 and m.strikes(1) > 0, "the others still look and strike")
 
 
-func test_losing_every_missile_ship_loses() -> void:
+func test_only_the_last_ship_ends_the_match() -> void:
 	var m := _lined_up(RULES)
-	_sink(m, 4)
-	_sink(m, 2)
-	expect(not m.is_over() and m.defeat() == "", "one missile ship still fires")
-	var e := _sink(m, 0)
-	expect(e.winner == 0 and not m.sides[1].board.all_sunk(), "disarmed with radar ships still flying")
-	expect(m.defeat() == "disarmed", "and the match says why")
+	for ship in [4, 2, 1, 3]:
+		_sink(m, ship)
+	expect(not m.is_over() and m.defeat() == "", "one ship is enough to fight on")
+	expect(_sink(m, 0).winner == 0 and m.defeat() == "sunk", "then it is over")
+
+
+func test_a_free_match_fits_every_sky() -> void:
+	for w in range(RULES.MIN_SIDE, RULES.MAX_SIDE + 1):
+		for h in range(RULES.MIN_SIDE, RULES.MAX_SIDE + 1):
+			var r: Resource = RULES.sized(w, h)
+			expect(r.fleet.size() >= 2 and r.fleet.size() <= RULES.MAX_FLYING and r.fleet.size() == r.weapons.size(), "a fleet for %d x %d" % [w, h])
+			var m := Match.new(r, w * 100 + h)
+			m.place_random(0)
+			expect(m.fleet_ready(0), "it fits %d x %d" % [w, h])
+	expect(RULES.sized(10, 10).fleet == RULES.fleet, "the classic one on 10 x 10")
 
 
 func test_the_damaged_ship_fires_first() -> void:
@@ -144,7 +165,7 @@ func test_the_damaged_ship_fires_first() -> void:
 	m.fire_missile(PackedInt32Array([9, 9]))
 	m.fire_missile(PackedInt32Array([0, 4]))  # side 1 hits ship 2 of side 0
 	m.fire_missile(PackedInt32Array([9, 8]))
-	expect(m.sides[0].ammo[2] == RULES.missiles * 3 - 1, "the shot at risk goes first")
+	expect(m.sides[0].ammo[2].missile == RULES.loadout(3, "missile").missile - 1, "the shot at risk goes first")
 
 
 # --- Lookout and fleets that differ ---
@@ -200,7 +221,7 @@ func test_lookouts_alone_keep_a_side_in_the_match() -> void:
 	var m := Match.new(UNEVEN, 1)
 	m.place_random(0)
 	m.place_random(1)
-	m.sides[0].ammo = [1, 0, 1, 1]
+	_leave(m, [{"missile": 1}, {}, {"missile": 1}, {"lookout": 1}])
 	for x in 2:  # the two missile ships are empty now
 		m.turn = 0
 		m.fire_missile(_c(x, 9))
@@ -222,13 +243,13 @@ func test_uneven_fleets_replay_from_json() -> void:
 	expect(_snapshot(back) == _snapshot(m), "different fleets and lookouts survive the log")
 
 
-func test_bigger_ships_carry_more_and_take_it_down_with_them() -> void:
+func test_a_speciality_comes_on_top() -> void:
 	var m := _uneven_match()
-	expect(m.sides[0].ammo == [30, 8, 12, 6], "shots for each cell, got %s" % [m.sides[0].ammo])
+	expect(m.sides[0].ammo[3] == {"missile": 8, "radar": 6, "lookout": 6}, "missiles, radars and lookouts, got %s" % [m.sides[0].ammo[3]])
 	for x in 2:
 		m.turn = 1
 		m.fire_missile(_c(x, 4))
-	expect(m.wasted(0) == 12, "the 2-cell ship falls with its 12 missiles")
+	expect(m.wasted(0) == 6, "the 2-cell ship falls with its 6 missiles")
 
 
 # --- Rocket ---
@@ -298,8 +319,8 @@ func _guarded_match() -> Match:
 
 func test_a_salvo_strikes_twice_and_gives_its_row_away() -> void:
 	var m := _guarded_match()
-	m.sides[1].ammo[1] = 0  # no flak
-	m.sides[1].ammo[2] = 0  # no listener
+	m.sides[1].ammo[1].flak = 0
+	m.sides[1].ammo[2].listener = 0
 	var e := m.fire_salvo(_c(0, 0), _c(9, 9))
 	expect(e.result == "hit" and e.more.result == "miss" and m.turn == 1, "two shots, one turn")
 	expect(e.lines == [{"axis": 1, "at": 2}] and m.sides[1].lines.size() == 1, "the enemy knows the row, got %s" % [e])
@@ -310,7 +331,7 @@ func test_a_salvo_strikes_twice_and_gives_its_row_away() -> void:
 
 func test_the_flak_stops_hits_until_it_runs_out() -> void:
 	var m := _guarded_match()
-	expect(m.fire_missile(_c(9, 9)).result == "miss" and m.sides[1].ammo[1] == 3, "a miss costs no flak")
+	expect(m.fire_missile(_c(9, 9)).result == "miss" and m.sides[1].ammo[1].flak == 3, "a miss costs no flak")
 	for i in 3:
 		m.turn = 0
 		expect(m.fire_missile(_c(0, 0)).result == "parried", "stopped")
@@ -321,11 +342,11 @@ func test_the_flak_stops_hits_until_it_runs_out() -> void:
 
 func test_the_listener_hears_a_whole_ship_that_hits() -> void:
 	var m := _guarded_match()
-	m.sides[1].ammo[1] = 0
+	m.sides[1].ammo[1].flak = 0
 	var e := m.fire_missile(_c(0, 0))
-	expect(e.lines == [{"axis": 0, "at": 2}] and m.sides[1].ammo[2] == 3, "the column of the middle of the ship, got %s" % [e])
+	expect(e.lines == [{"axis": 0, "at": 2}] and m.sides[1].ammo[2].listener == 3, "the column of the middle of the ship, got %s" % [e])
 	m.fire_missile(_c(0, 0))  # side 1 hits that ship
-	expect(not m.fire_missile(_c(1, 0)).has("lines") and m.sides[1].ammo[2] == 3, "of a ship already hit it tells nothing")
+	expect(not m.fire_missile(_c(1, 0)).has("lines") and m.sides[1].ammo[2].listener == 3, "of a ship already hit it tells nothing")
 
 
 func test_the_ai_uses_what_the_defences_tell() -> void:

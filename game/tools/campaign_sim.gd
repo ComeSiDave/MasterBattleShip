@@ -21,7 +21,7 @@ func _init() -> void:
 	var wins := 0
 	var turns := 0
 	var used := {"missile": 0, "radar": 0, "lookout": 0, "rocket": 0, "salvo": 0}
-	var ends := {"sunk": 0, "disarmed": 0, "dry": 0}
+	var ends := {"sunk": 0, "dry": 0}
 	for game in range(first, first + games):
 		var m := Match.new(rules, 1000 + game)
 		m.place_random(1)  # the enemy first: same enemy fleets whatever the player carries

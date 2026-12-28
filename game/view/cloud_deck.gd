@@ -33,16 +33,16 @@ func _init() -> void:
 	add_child(puffs)
 
 
-## `px` is the side of a cell on the screen; the same `salt` always gives the same sky.
-func dress(cells: Vector2i, px: int, salt: int) -> void:
+## `cells` is the sky in cells of the clouds, `px` the side of one on the screen; the same `salt` always gives the same sky.
+func dress(cells: Vector2, px: float, salt: int) -> void:
 	if dressed == [cells, px, salt]:
 		return
 	dressed = [cells, px, salt]
-	size = cells * px
-	plots = Vector2i((Vector2(cells) + Vector2.ONE * MARGIN * 2) / PLOT).max(Vector2i.ONE)
+	size = Vector2i((cells * px).round())
+	plots = Vector2i((cells + Vector2.ONE * MARGIN * 2) / PLOT).max(Vector2i.ONE)
 	puffs.scale = Vector2.ONE * px
-	puffs.material.set_shader_parameter("px", float(px))
-	puffs.material.set_shader_parameter("field", Vector2(cells) + Vector2.ONE * MARGIN * 2)
+	puffs.material.set_shader_parameter("px", px)
+	puffs.material.set_shader_parameter("field", cells + Vector2.ONE * MARGIN * 2)
 	puffs.multimesh = _scatter(cells, salt)
 
 
@@ -95,10 +95,10 @@ func _peaks(now: float) -> PackedVector4Array:
 	return peaks
 
 
-func _scatter(cells: Vector2i, salt: int) -> MultiMesh:
+func _scatter(cells: Vector2, salt: int) -> MultiMesh:
 	rng.seed = salt
 	var spots := []  # [transform, custom data], from the bottom up
-	var field := Vector2(cells) + Vector2.ONE * MARGIN * 2
+	var field := cells + Vector2.ONE * MARGIN * 2
 	# [altitude, spacing, size]
 	for layer in [[-1.0, 0.9, 1.9], [0.0, 0.62, 1.35], [0.16, 0.54, 1.15], [0.32, 0.5, 1.05], [0.48, 0.48, 0.98], [0.64, 0.46, 0.92], [0.8, 0.44, 0.86]]:
 		var gap: float = layer[1]

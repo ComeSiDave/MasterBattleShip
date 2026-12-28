@@ -5,7 +5,8 @@ signal cell_pressed(cell: PackedInt32Array)
 signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
 signal arrow_pressed(dir: PackedInt32Array)  # one of the arrows around `aim`
 
-const CELL := 36  # full size; line widths and fonts are drawn for this size
+const CELL := 36  # full size of a 10 x 10 board; line widths and fonts are drawn for this size
+const SPAN := 12.0  # sides of the clouds' own cells in a board and its frame, whatever the grid: clouds never change size
 const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 const NO_AIM := Vector2i(-9, -9)
 const INK := Color("0e2c34")
@@ -54,7 +55,9 @@ const SHIPS := {
 const RAY_COLORS := [Color("c8452f"), Color("3a78b5"), Color("4f9a5b"), Color("8a559c"), Color("d9822b"), Color("2f9c9c"), Color("b8486f"), Color("8c6a3c")]  # hand-tinted map inks
 
 var board
+var box := int(SPAN) * CELL  # the longest side of the board with its frame, on the screen; the cells fill it
 var cell_size := CELL
+var scope := 1.0  # a cell of the grid, in cells of the clouds
 var show_ships := false
 var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, shot cell] -> clock when this view first showed it
@@ -88,6 +91,9 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	board = p_board
 	rays = p_rays
 	show_ships = p_show_ships
+	var longest: int = maxi(board.dims[0], board.dims[1]) + 2
+	cell_size = box / longest
+	scope = SPAN / longest
 	custom_minimum_size = Vector2(board.dims[0] + 2, board.dims[1] + 2) * cell_size
 	for ship in board.ships:
 		if ship.is_sunk() and not falls.has(ship):
@@ -224,10 +230,11 @@ func _dress_board() -> void:
 	for layer in [land, wrecks, clouds]:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
-	land.material.set_shader_parameter("cells", cells)
+	var sky := cells * scope
+	land.material.set_shader_parameter("cells", sky)
 	land.material.set_shader_parameter("origin", board.get_meta("land"))
-	deck.dress(Vector2i(cells), roundi(cell_size * get_viewport_transform().get_scale().x), board.get_meta("sky"))
-	clouds.material.set_shader_parameter("cells", cells)
+	deck.dress(sky, cell_size / scope * get_viewport_transform().get_scale().x, board.get_meta("sky"))
+	clouds.material.set_shader_parameter("cells", sky)
 
 
 ## Everything that moves the clouds now: the wind, the radar, the missiles.
@@ -239,7 +246,7 @@ func _stir() -> void:
 	deck.blow(_gusts(), holes, _smoke(), clock)
 
 
-## Holes still open: x, y, radius in cells, and how clear the view is, 0..1. A missile tears the clouds and the
+## Holes still open: x, y, radius in cells of the clouds, and how clear the view is, 0..1. A missile tears the clouds and the
 ## vapour closes them again; what stays is smoke or fire. A lone hit is only a small wound: its shape must not
 ## tell which way the ship lies. The next hit on the same ship opens it wider, all along.
 func _holes() -> PackedVector4Array:
@@ -266,6 +273,8 @@ func _holes() -> PackedVector4Array:
 			for other in struck if info[1] > 1 else {}:  # joins two hits side by side, diagonals too
 				if maxi(absi(other[0] - cell[0]), absi(other[1] - cell[1])) == 1 and (other[1] - cell[1]) * 3 + other[0] - cell[0] > 0:
 					holes.append(Vector4((cell[0] + other[0] + 1) / 2.0, (cell[1] + other[1] + 1) / 2.0, holes[-1].z, clear))
+	for i in holes.size():
+		holes[i] *= Vector4(scope, scope, scope, 1.0)
 	holes.resize(CloudDeck.MAX_HOLES if not holes.is_empty() else 0)
 	return holes
 
@@ -278,7 +287,7 @@ func _smoke() -> Array:
 		for cell in ship.hits:
 			if fallen or not show_ships:
 				var on := smoothstep(0.2, 2.5, clock - booms.get([board, cell], clock))
-				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5), (1.1 if fallen else 0.9) * on, 0.0])
+				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, (1.1 if fallen else 0.9) * on * scope, 0.0])
 	return smoke
 
 
@@ -479,7 +488,7 @@ func _ray_color(ray: Dictionary) -> Color:
 
 
 ## The radar is never drawn: it is a gust that ploughs through the clouds. One gust per cell of its path:
-## [where, in cells; when it gets there; direction it blows; whether a hull turns it there].
+## [where, in cells of the clouds; when it gets there; direction it blows; whether a hull turns it there].
 func _gusts() -> Array:
 	var gusts := []
 	for ray in rays:
@@ -490,11 +499,11 @@ func _gusts() -> Array:
 			var into: Vector2 = ray.dir if i == 0 else (at - _center(ray.path[i - 1])) / cell_size
 			var away: Vector2 = ray.away if i == ray.path.size() - 1 else (_center(ray.path[i + 1]) - at) / cell_size
 			var turned := into != away
-			gusts.append([at / cell_size - Vector2.ONE, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
+			gusts.append([(at / cell_size - Vector2.ONE) * scope, beams[[board, ray.n]] + (i + 0.5) / BEAM_SPEED, (away - into if turned else away).normalized(), turned])
 	for cell in board.shots:
 		var when: float = booms.get([board, cell], clock)
 		if clock - when < WAKE_TIME:
-			gusts.push_front([Vector2(cell[0] + 0.5, cell[1] + 0.5), when, Vector2.ZERO, true])
+			gusts.push_front([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, when, Vector2.ZERO, true])
 	return gusts
 
 

@@ -1,12 +1,11 @@
 extends ColorRect
-## A full screen of ship cards between the levels: choose the fleet, spend the repairs, see who came home.
-## The cards scroll, the buttons below them stay. `closed` gives the indexes of the cards picked.
+## A full screen of ship cards between the levels: choose who flies, spend the repairs, see who came home.
+## The cards scroll, the buttons below them stay. `closed` gives the indexes of the cards picked, or null for the back button.
 
-signal closed(picked: Array)
+signal closed(picked)
 
 const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
-const Rules := preload("res://core/match_rules.gd")
 const PICKED := Color("a8301c")
 
 var title := Label.new()
@@ -21,7 +20,7 @@ var about_name := Label.new()
 var about_text := Label.new()
 var items := []
 var limit := 0
-var exact := false
+var least := 0
 var done_text := ""
 
 
@@ -49,7 +48,7 @@ func _init() -> void:
 	done.pressed.connect(func(): hide(); closed.emit(_picked()))
 	box.add_child(done)
 	back.text = "Indietro"
-	back.pressed.connect(func(): hide(); closed.emit([]))
+	back.pressed.connect(func(): hide(); closed.emit(null))
 	box.add_child(back)
 	_build_about()
 	hide()
@@ -81,15 +80,15 @@ func _build_about() -> void:
 	box.add_child(close)
 
 
-## `items`: {ship, text, free: whether it can be picked}. Up to `p_limit` picks, or exactly that many.
-func open(p_title: String, p_text: String, p_items: Array, p_limit: int, p_exact: bool, p_done: String, can_go_back := false) -> void:
+## `items`: {ship, text, free: whether it can be picked}. From `p_least` to `p_limit` picks.
+func open(p_title: String, p_text: String, p_items: Array, p_limit: int, p_least: int, p_done: String, can_go_back := false) -> void:
 	back.visible = can_go_back
 	about.hide()
 	title.text = p_title
 	text.text = p_text
 	items = p_items
 	limit = p_limit
-	exact = p_exact
+	least = p_least
 	done_text = p_done
 	for card in cards.get_children():
 		cards.remove_child(card)
@@ -143,11 +142,8 @@ func _picked() -> Array:
 
 ## Past the limit the other cards wait: untick one to change your mind.
 func _count() -> void:
-	var picked := _picked()
-	var n := picked.size()
+	var n := _picked().size()
 	for card in cards.get_children():
 		card.disabled = card.toggle_mode and n >= limit and not card.button_pressed
-	# A fleet that cannot strike has lost before it starts. After a win some ship can: it struck last.
-	var harmless := exact and n == limit and not picked.any(func(i): return Rules.STRIKERS.has(items[i].ship.weapon))
-	done.disabled = exact and n < limit or harmless
-	done.text = "Serve almeno una nave che colpisce" if harmless else done_text if limit == 0 else "%s (%d di %d)" % [done_text, n, limit]
+	done.disabled = n < least
+	done.text = done_text if limit == 0 else "%s (%d di %d)" % [done_text, n, limit]

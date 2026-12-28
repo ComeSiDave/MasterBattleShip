@@ -1,17 +1,17 @@
 extends RefCounted
 ## Match arbiter: the whole truth of a duel between side 0 and side 1.
-## Every ship is a weapon with its own ammo: when it sinks, both are lost.
+## Every ship carries its own ammo: when it sinks, what it had left is lost.
 ## Players (human view or AI) change the match only through commands. Every accepted command is
 ## logged, and the log plus the seed rebuild the same match exactly: see `replay`.
 
 const Board := preload("res://core/board.gd")
 const Rules := preload("res://core/match_rules.gd")
-const FORMAT := 6
+const FORMAT := 7
 
 var rules: Resource  # match_rules.gd
 var rng_seed: int
 var rng := RandomNumberGenerator.new()
-var sides: Array = []  # {board, fleet: ship lengths, weapons, ammo: shots left to each ship, in fleet order, rays: [{start, dir, exit, exit_dir, echo, path, dropped, rocket}],
+var sides: Array = []  # {board, fleet: ship lengths, weapons, ammo: for each ship, in fleet order, its shots left by weapon, rays: [{start, dir, exit, exit_dir, echo, path, dropped, rocket}],
 ## parried: cells where the flak stopped a shot, so a ship is there; lines: [{axis, at, ship}] rows and columns where it heard an enemy ship}
 var turn := 0
 var winner := -1  # -1 while the match is on
@@ -22,7 +22,6 @@ func _init(p_rules: Resource, p_seed: int) -> void:
 	rules = p_rules
 	rng_seed = p_seed
 	rng.seed = p_seed
-	var shots: Dictionary = rules.shots()
 	for i in 2:
 		var own: bool = i == 1 and not rules.enemy_fleet.is_empty()
 		var weapons := Array(rules.enemy_weapons if own else rules.weapons)
@@ -31,7 +30,7 @@ func _init(p_rules: Resource, p_seed: int) -> void:
 			"board": Board.new(rules.size),
 			"fleet": lengths,
 			"weapons": weapons,
-			"ammo": range(lengths.size()).map(func(k): return shots[weapons[k]] * lengths[k]),
+			"ammo": range(lengths.size()).map(func(k): return rules.loadout(lengths[k], weapons[k])),
 			"rays": [],
 			"parried": {},
 			"lines": [],
@@ -61,7 +60,8 @@ func arsenal(side: int) -> Dictionary:
 	var ships: Array = sides[side].board.ships
 	for i in ships.size():
 		if not ships[i].is_sunk():
-			out[sides[side].weapons[i]] += sides[side].ammo[i]
+			for weapon in sides[side].ammo[i]:
+				out[weapon] += sides[side].ammo[i][weapon]
 	return out
 
 
@@ -75,22 +75,17 @@ func strikes(side: int) -> int:
 func wasted(side: int) -> int:
 	var out := 0
 	for i in sides[side].fleet.size():
-		if Rules.STRIKERS.has(sides[side].weapons[i]) and sides[side].board.ships[i].is_sunk():
-			out += sides[side].ammo[i]
+		if sides[side].board.ships[i].is_sunk():
+			for weapon in Rules.STRIKERS:
+				out += sides[side].ammo[i].get(weapon, 0)
 	return out
 
 
-## Why the loser lost: "sunk" (whole fleet), "disarmed" (no missile ship afloat) or "dry" (missile ships with no shots). "" while the match is on.
+## Why the loser lost: "sunk" (whole fleet) or "dry" (ships afloat with no shots that strike). "" while the match is on.
 func defeat() -> String:
 	if not is_over():
 		return ""
-	var board = sides[1 - winner].board
-	if board.all_sunk():
-		return "sunk"
-	for i in board.ships.size():
-		if Rules.STRIKERS.has(sides[1 - winner].weapons[i]) and not board.ships[i].is_sunk():
-			return "dry"
-	return "disarmed"
+	return "sunk" if sides[1 - winner].board.all_sunk() else "dry"
 
 
 ## Applies a command dictionary. Returns the event it produced, or {} if it was refused.
@@ -212,7 +207,7 @@ func _missile(c: Dictionary) -> Dictionary:
 		return {}
 	if c.type == "lookout" and not opp.board.in_bounds(opp.board._offset(cell, _v(c.dir), 1)):
 		return {}  # it would look straight off the board
-	me.ammo[shooter] -= 1
+	me.ammo[shooter][c.type] -= 1
 	var event := _strike(cell, shooter)
 	event.merge({"weapon": c.type, "side": turn})
 	if event.result == "miss" and c.type == "lookout":
@@ -230,7 +225,7 @@ func _rocket(c: Dictionary) -> Dictionary:
 	var shooter := _shooter("rocket")
 	if is_over() or shooter < 0 or not board.in_bounds(start) or board.in_bounds(board._offset(start, dir, -1)):
 		return {}
-	me.ammo[shooter] -= 1
+	me.ammo[shooter]["rocket"] -= 1
 	var path: Array[PackedInt32Array] = []
 	var pos := start
 	while board.in_bounds(pos):
@@ -254,7 +249,7 @@ func _salvo(c: Dictionary) -> Dictionary:
 	var shooter := _shooter("salvo")
 	if is_over() or shooter < 0 or cell == other or [cell, other].any(func(p): return not board.in_bounds(p) or board.shots.has(p)):
 		return {}
-	sides[turn].ammo[shooter] -= 1
+	sides[turn].ammo[shooter].salvo -= 1
 	var event := _strike(cell, shooter)
 	event.more = _strike(other, shooter)
 	if event.more.has("lines"):
@@ -271,14 +266,14 @@ func _strike(cell: PackedInt32Array, shooter: int) -> Dictionary:
 	var opp: Dictionary = sides[1 - turn]
 	var flak := _shooter("flak", 1 - turn)
 	if flak >= 0 and opp.board.occupied.has(cell):
-		opp.ammo[flak] -= 1
+		opp.ammo[flak].flak -= 1
 		opp.parried[cell] = true
 		return {"cell": cell, "result": "parried"}
 	opp.parried.erase(cell)
 	var out := {"cell": cell, "result": opp.board.fire_missile(cell)}
 	var listener := _shooter("listener", 1 - turn)  # of a ship already hit it would say nothing new: the charge is kept
 	if out.result == "hit" and listener >= 0 and sides[turn].board.ships[shooter].hits.is_empty() and _betray(out, shooter, 0):
-		opp.ammo[listener] -= 1
+		opp.ammo[listener].listener -= 1
 	if out.result == "sunk":
 		for i in opp.board.ships.size():
 			if opp.board.ships[i].cells.has(cell):
@@ -305,7 +300,7 @@ func _radar(c: Dictionary) -> Dictionary:
 	var shooter := _shooter("radar")
 	if is_over() or shooter < 0 or not opp.board.in_bounds(start):
 		return {}
-	me.ammo[shooter] -= 1
+	me.ammo[shooter]["radar"] -= 1
 	var event := _cast(start, _v(c.dir))
 	event.merge({"weapon": "radar", "side": turn})
 	return _log(c, _end_turn(event))
@@ -327,7 +322,7 @@ func _shooter(weapon: String, side := turn) -> int:
 	var best := -1
 	var ships: Array = sides[side].board.ships
 	for i in ships.size():
-		if sides[side].weapons[i] == weapon and sides[side].ammo[i] > 0 and not ships[i].is_sunk():
+		if sides[side].ammo[i].get(weapon, 0) > 0 and not ships[i].is_sunk():
 			if best < 0 or ships[i].hits.size() > ships[best].hits.size():
 				best = i
 	return best
