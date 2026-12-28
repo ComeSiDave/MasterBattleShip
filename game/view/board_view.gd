@@ -41,6 +41,7 @@ const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vec
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const BEAM_SPEED := 10.0  # cells per second
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
+const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
 const WAKE_TIME := 2.2  # seconds the clouds take to close behind the radar
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
@@ -115,6 +116,27 @@ func settle() -> void:
 	clock += OPEN_TIME + HEAL_TIME
 	for ship in falls:
 		falls[ship] = 1.0
+
+
+## Shows the same moment as another view of the same board: what is past there is past here.
+func follow(other) -> void:
+	clock = other.clock
+	booms = other.booms
+	beams = other.beams
+	falls = other.falls.duplicate()
+	set_process(true)
+
+
+## Seconds until everything that just happened here has been seen.
+func left_to_watch() -> float:
+	var t := 0.0
+	for ray in rays:
+		t = maxf(t, LOOK_TIME - _beam_age(ray))
+	for cell in board.shots:
+		t = maxf(t, LOOK_TIME - clock + booms[[board, cell]])
+	for ship in falls:
+		t = maxf(t, (1.0 - falls[ship]) * FALL_TIME)
+	return t
 
 
 func _gui_input(event: InputEvent) -> void:

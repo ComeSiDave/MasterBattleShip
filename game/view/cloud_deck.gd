@@ -8,9 +8,10 @@ const PUFFS := preload("res://assets/puffs.png")
 const SHADER := preload("res://view/puffs.gdshader")
 const WIND := Vector2(0.021, -0.025)  # cells per second, the way the smoke leans
 const MARGIN := 2.0  # cells around the board where clouds come from and go to
-const PLOT := 1.9  # one mountain at a time for each plot of this side
+const PLOT := 3.0  # one mountain at a time for each plot of this side
 const LIFE := 260.0  # seconds from the first tuft to the last
-const MAX_PEAKS := 64
+const DOMES := 4  # heaped in a mountain, the first is the tallest
+const MAX_PEAKS := 100
 const MAX_HOLES := 48
 const MAX_SOURCES := 64
 const PLUME := 26  # puffs of smoke for each source
@@ -87,11 +88,15 @@ func _peaks(now: float) -> PackedVector4Array:
 		rng.seed = hash([dressed[2], i, int(age)])
 		age -= int(age)
 		var at := Vector2(i % plots.x + rng.randf(), i / plots.x + rng.randf()) * PLOT - Vector2.ONE * MARGIN
-		var wide := rng.randf_range(1.1, 2.1)
-		var high := minf(1.0, wide / 1.9 * rng.randf_range(0.75, 1.15)) * smoothstep(0.0, 0.3, age) * smoothstep(1.0, 0.65, age)
-		if high > 0.02:
-			at += WIND * LIFE * (age - 0.5)
-			peaks.append(Vector4(at.x, at.y, wide * (0.75 + 0.25 * high), high))
+		var wide := rng.randf_range(1.15, 1.55)
+		var high := rng.randf_range(0.8, 1.0) * smoothstep(0.0, 0.3, age) * smoothstep(1.0, 0.65, age)
+		at += WIND * LIFE * (age - 0.5)
+		for k in DOMES:
+			var turn := rng.randf() * TAU
+			var size := 1.0 if k == 0 else rng.randf_range(0.45, 0.75)
+			var off := Vector2.ZERO if k == 0 else Vector2(cos(turn), sin(turn)) * wide * rng.randf_range(0.7, 1.05)
+			if high > 0.02:
+				peaks.append(Vector4(at.x + off.x, at.y + off.y, wide * size * (0.75 + 0.25 * high), high * minf(1.0, size + 0.1)))
 	return peaks
 
 

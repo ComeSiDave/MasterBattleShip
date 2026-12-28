@@ -21,7 +21,7 @@ void fragment() {
 	vec4 puffs = texture(sheet, UV);
 	float chink = 1.0 - puffs.a;
 	float open = hole(UV * cells);
-	vec3 shade = vec3(0.33, 0.56, 0.63);  // chinks between the puffs are in shade
+	vec3 shade = vec3(0.36, 0.54, 0.57);  // chinks between the puffs are in shade, SHADE in puffs.gdshader
 	float cast = 0.55 * texture(sheet, UV - vec2(0.13, 0.17) / cells).a;  // shadow of the rim on the land
 	vec3 under = mix(shade, vec3(0.02, 0.09, 0.12) * cast, open);  // multiplied by alpha, like the puffs
 	float alpha = puffs.a + chink * mix(1.0, cast, open);

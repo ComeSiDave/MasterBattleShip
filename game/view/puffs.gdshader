@@ -4,9 +4,11 @@ render_mode skip_vertex_transform;
 // cloud reaches that altitude and melts where it does not. Gusts and blasts shove it aside for a moment.
 // A missile digs a crater in the heights: puffs are shoved outwards, sink along its walls and melt.
 // Smoke is made of the same puffs, born black in the crater and carried off by the wind.
+// A puff carries only its relief: slope in red and green, creases in blue. One light falls on the slope of the puff
+// and of the mountain under it together, so a mountain reads as one round body and not as a heap of scales.
 // INSTANCE_CUSTOM: picture 0..7, altitude 0..1 (-1: the floor, always there; 2 + n: smoke of source n), two random numbers.
 
-uniform vec4 peaks[64];  // mountains: x, y, radius in cells, height 0..1
+uniform vec4 peaks[100];  // mountains: x, y, radius in cells, height 0..1
 uniform int peak_count = 0;
 uniform vec2 drift = vec2(0.0);  // how far the wind has blown, in cells
 uniform vec2 field = vec2(14.0);  // the board and its margin: what leaves on one side comes back on the other
@@ -22,10 +24,16 @@ uniform vec2 wind = vec2(0.64, -0.77);  // direction only
 uniform float px = 64.0;  // side of a cell
 
 varying float smoky;  // 1 dense smoke, 0 cloud
+varying vec3 tone;  // of the smoke
 varying float whole;  // 1 a full puff; below, it is eaten away in shreds
+varying vec2 slope;  // of the mountain, at this very point
+varying vec2 ground;  // its height, and how much another mountain shades it
 varying vec2 grain;  // where to read the shreds
 
+const vec3 SHADE = vec3(0.36, 0.54, 0.57);  // the same as in clouds.gdshader
+const vec3 PAPER = vec3(0.99, 0.97, 0.90);
 const vec2 TO_LIGHT = vec2(-0.62, -0.78);  // top left, like everything else
+const vec3 LIGHT_DIR = vec3(-0.47, -0.59, 0.66);
 
 // Radius where nothing is left, not even the floor.
 float gap(vec4 hole) {
@@ -52,6 +60,9 @@ float height(vec2 p) {
 
 void vertex() {
 	smoky = 0.0;
+	tone = vec3(0.0);
+	slope = vec2(0.0);
+	ground = vec2(0.4, 0.0);
 	whole = 1.0;
 	grain = UV * 5.0 + INSTANCE_CUSTOM.zw * 37.0;
 	float kind = floor(INSTANCE_CUSTOM.x + 0.5);
@@ -75,7 +86,7 @@ void vertex() {
 		VERTEX = (source.xy + at * abs(source.z) + (MODEL_MATRIX * vec4(VERTEX, 0.0, 0.0)).xy / px * abs(source.z) * grown) * px;
 		float spent = source.z < 0.0 ? 0.0 : smoothstep(0.38, 0.9, age);  // smoke ends up as cloud
 		smoky = 1.0 - spent;
-		COLOR.rgb *= mix(soot(source.w) * (1.1 - 0.9 * side), vec3(0.80, 0.91, 0.93), spent);
+		tone = soot(source.w) * (1.1 - 0.9 * side);
 		whole = 1.0 - smoothstep(0.6, 1.0, age);
 	} else {
 	vec2 home = (MODEL_MATRIX * vec4(0.0, 0.0, 0.0, 1.0)).xy / px;
@@ -85,21 +96,21 @@ void vertex() {
 
 	float h = height(rest);
 	float grown = 1.0;
-	vec3 tint = vec3(0.45, 0.66, 0.72);  // valley floor
 	if (high >= 0.0) {
 		grown = high == 0.0 ? 1.0 : smoothstep(high - 0.06, high + 0.24, h);
 		grown *= 1.0 - smoothstep(high + 0.45, high + 0.55, h);  // buried ones are not drawn
 	}
-	if (grown > 0.0 && high >= 0.0) {
-		float facing = height(rest - TO_LIGHT * 0.35) - height(rest + TO_LIGHT * 0.35);
+	if (grown > 0.0) {
+		vec2 p = rest + corner;  // each corner looks for itself: the light runs across the puffs without a break
+		float here = height(p);
+		slope = (vec2(height(p + vec2(0.3, 0.0)), height(p + vec2(0.0, 0.3))) - here) / 0.3;
+		slope *= min(1.0, 1.3 / (length(slope) + 0.001)) * smoothstep(0.0, 0.3, here);  // the foot of a mountain is steep: no glare there
 		float shadow = 0.0;
 		for (int i = 1; i < 5; i++) {
-			shadow = max(shadow, height(rest + TO_LIGHT * float(i) * 0.5) - h - float(i) * 0.14);
+			shadow = max(shadow, height(p + TO_LIGHT * float(i) * 0.45) - here - float(i) * 0.1);
 		}
-		float lit = clamp(0.42 + 0.5 * h - 1.15 * facing - 1.3 * shadow, 0.0, 1.0);
-		tint = lit < 0.5 ? mix(tint, vec3(0.80, 0.91, 0.93), lit * 2.0) : mix(vec3(0.80, 0.91, 0.93), vec3(1.12, 1.08, 1.0), lit * 2.0 - 1.0);
+		ground = vec2(here, shadow + max(0.0, here - max(high, 0.0) - 0.35));  // deep inside a mountain it is dark
 	}
-	COLOR.rgb *= tint;
 	COLOR.a *= smoothstep(0.0, 0.85, grown);  // it thickens out of thin air, already almost full size
 	corner *= grown > 0.0 ? 0.85 + 0.15 * grown : 0.0;
 
@@ -124,6 +135,7 @@ void vertex() {
 	float amount = length(shove);
 	shove += (INSTANCE_CUSTOM.zw - 0.5) * amount * 0.7;  // no two puffs move alike
 	corner *= 1.0 + 0.3 * amount - 0.55 * low;
+	ground += vec2(0.7 * amount * (1.0 - low), 0.55 * smoothstep(0.1, 0.6, low));  // the radar leaves a furrow: dark, between lit banks
 
 	// Craters: out of the way first, then what still hangs over the gap melts.
 	float radius = 0.42 * length(MODEL_MATRIX[0].xy) / px;
@@ -142,6 +154,7 @@ void vertex() {
 	room = clamp(room, 0.0, 1.0);
 	corner *= room;
 	whole = smoothstep(0.0, 0.6, room);
+	moved.y -= 0.45 * h * room;  // the tops lean up, as if seen a little from the side: a tower hides what is behind it
 	VERTEX = (moved + corner + shove * (high < 0.0 ? 0.4 : 0.85 + 0.25 * high)) * px;
 	}
 }
@@ -163,6 +176,12 @@ void fragment() {
 		float shreds = 0.65 * noise(grain) + 0.35 * noise(grain * 2.7);
 		COLOR.a *= smoothstep(0.0, 0.3, shreds - 0.85 + whole * 1.15);
 	}
-	float relief = texture(TEXTURE, UV).g;
-	COLOR.rgb *= mix(1.0, 0.35 + 2.0 * pow(relief, 5.0), smoky);  // dark smoke needs a stronger relief to show it
+	vec4 relief = texture(TEXTURE, UV);
+	vec2 tuft = relief.rg * 4.0 - 2.0;
+	// Smoke keeps its own colour; the cloud has two, shade and paper.
+	float sooty = 0.45 + 0.9 * clamp(dot(normalize(vec3(-tuft, 1.0)), LIGHT_DIR), 0.0, 1.0) * relief.b;
+	float lit = clamp(dot(normalize(vec3(-(tuft * 0.42 + slope * 1.5), 1.0)), LIGHT_DIR), 0.0, 1.0);
+	lit = lit * 1.05 + 0.42 * ground.x - 1.3 * min(ground.y, 0.45) - 0.45 * (1.0 - relief.b) - 0.26;
+	vec3 cloud = mix(SHADE, PAPER, clamp(lit * 1.15, 0.0, 1.0));
+	COLOR.rgb = mix(cloud, tone * sooty, smoky);
 }

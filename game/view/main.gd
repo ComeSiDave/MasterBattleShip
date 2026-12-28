@@ -12,7 +12,6 @@ const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
 const Feel := preload("res://view/feel.gd")
 const FreeScreen := preload("res://view/free_screen.gd")
-const EndScreen := preload("res://view/end_screen.gd")
 const RULES := preload("res://data/default_rules.tres")  # the shots of every ship, for the cards
 const BOARD := 12 * BoardView.CELL  # the longest side of a full-size board, frame included
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
@@ -29,6 +28,7 @@ const WARNING := Color("a8301c")
 const BRASS := Color("9a6a22")
 const LOW := 5  # missiles left when the warning starts
 const REPLY := 1.1  # seconds to watch your own shot before the AI answers
+const ZOOM_TIME := 0.25  # seconds the own board takes to grow, and to go back
 const LAST_LOOK := 2.5  # seconds to watch the last shot before the final screen
 
 enum Phase { PLACE, PLAY, LAST, OVER }  # LAST: the match is over, the last shot is still on show
@@ -43,6 +43,9 @@ var orientation := 0
 
 var target_view := BoardView.new()
 var own_view := BoardView.new()
+var zoom_view := BoardView.new()  # the own board at full size, on show while the AI attacks a small one
+var zoom_tap := Control.new()  # covers the screen meanwhile: a tap sends the zoom away
+var zoom_tween: Tween
 var target_box: Control
 var target_title := Label.new()
 var own_title := Label.new()
@@ -65,7 +68,6 @@ var ready_button := Button.new()
 var overlay := Button.new()
 var fleet_screen := FleetScreen.new()
 var free_screen := FreeScreen.new()
-var end_screen := EndScreen.new()
 var free := {"rules": RULES, "vs_ai": true, "ai": 2}  # the last free match asked for
 
 
@@ -146,11 +148,17 @@ func _ready() -> void:
 	overlay.pressed.connect(func(): overlay.hide(); _refresh())
 	overlay.hide()
 	add_child(overlay)
+	zoom_tap.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	zoom_tap.gui_input.connect(func(event): if event is InputEventMouseButton and event.pressed: _zoom_away())
+	zoom_view.mouse_filter = MOUSE_FILTER_IGNORE
+	zoom_view.follow(own_view)
+	zoom_tap.add_child(zoom_view)
+	add_child(zoom_tap)
+	zoom_tap.hide()
+	zoom_view.set_process(false)
 	add_child(fleet_screen)
 	free_screen.chosen.connect(func(rules, vs_ai, ai): free = {"rules": rules, "vs_ai": vs_ai, "ai": ai}; _new_game())
 	add_child(free_screen)
-	end_screen.again.connect(_on_restart)
-	add_child(end_screen)
 
 	_new_game()  # what lies behind the campaign screens
 	_continue()
@@ -265,6 +273,7 @@ func _keep() -> void:
 func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	m = Match.new(rules, randi())
 	_put_away()
+	_zoom_away()
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
 	if vs_ai:
 		players = [{"name": "Tu", "ai": null}, {"name": "IA", "ai": AI.new(rules.size, m.sides[0].fleet, ai)}]
@@ -273,7 +282,6 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	phase = Phase.PLACE
 	status.text = ""
 	overlay.hide()
-	end_screen.hide()
 	_refresh()
 
 
@@ -416,13 +424,56 @@ func _after_move(message: String) -> void:
 		var now := m
 		await get_tree().create_timer(REPLY).timeout  # your shot first: thinking freezes the picture for a moment
 		if m == now:
+			await _zoom_in()
+		if m == now:
 			_after_move(message + "  " + _fire(next.ai.choose(m.arsenal(m.turn))))
+			_zoom_out()
 	elif players[1].ai == null:
 		_pass_to(next, "tocca a te.", message)
 	else:
 		_keep()
 		status.text = message
 		_refresh()
+
+
+## In portrait the own board is too small to see where the enemy strikes: it grows over the other one, stays
+## until the attack has been seen, and goes back.
+func _zoom_in() -> void:
+	if own_view.box >= target_view.box:
+		return
+	zoom_view.follow(own_view)
+	zoom_tap.show()
+	_refresh()
+	_place_zoom(0.0)
+	zoom_tween = create_tween()
+	zoom_tween.tween_method(_place_zoom, 0.0, 1.0, ZOOM_TIME).set_ease(Tween.EASE_OUT).set_trans(Tween.TRANS_CUBIC)
+	await zoom_tween.finished
+
+
+func _zoom_out() -> void:
+	if zoom_tap.visible:
+		zoom_tween = create_tween()
+		zoom_tween.tween_interval(zoom_view.left_to_watch())
+		zoom_tween.tween_method(_place_zoom, 1.0, 0.0, ZOOM_TIME).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_CUBIC)
+		zoom_tween.finished.connect(_zoom_away)
+
+
+func _zoom_away() -> void:
+	var open := zoom_tap.visible
+	zoom_tap.hide()
+	zoom_view.set_process(false)
+	if open:
+		if zoom_tween and zoom_tween.is_running():
+			zoom_tween.custom_step(60.0)  # to its end, for whoever waits for it
+		_refresh()
+
+
+## 0: over the small own board. 1: over the enemy's.
+func _place_zoom(t: float) -> void:
+	var small := own_view.get_global_rect()
+	var big := target_view.get_global_rect()
+	zoom_view.position = small.position.lerp(big.position, t)
+	zoom_view.scale = Vector2.ONE * lerpf(small.size.x / big.size.x, 1.0, t)
 
 
 func _finish(message: String) -> void:
@@ -438,18 +489,9 @@ func _finish(message: String) -> void:
 	await get_tree().create_timer(LAST_LOOK).timeout
 	if m == ended:  # no new match in the meantime
 		phase = Phase.OVER
+		_zoom_away()
 		feel.play("lose" if players[1].ai and m.winner == 1 else "win")
 		_refresh()
-		_show_end()
-
-
-## The last picture: the fleet of the player, or of the winner when two play, in the formation it was given.
-func _show_end() -> void:
-	var side := 0 if players[1].ai else m.winner
-	var ships: Array = m.sides[side].board.ships
-	var home := ships.filter(func(s): return not s.is_sunk()).size()
-	var text := "%s\nNavi ancora in volo: %d su %d." % [_why(), home, ships.size()]
-	end_screen.open(_verdict(), text, m.sides[side].board, m.sides[side].weapons, m.winner == side, _restart_text())
 
 
 func _pass_to(side: Dictionary, what: String, before := "") -> void:
@@ -531,6 +573,12 @@ func _refresh() -> void:
 	target_view.lines = _lines(v)
 	own_view.lines = _lines(1 - v)
 	own_view.tags = _tags(v)
+	if zoom_tap.visible:
+		zoom_view.weapons = own_view.weapons
+		zoom_view.setup(me.board, own_view.rays, true)
+		zoom_view.parried = own_view.parried
+		zoom_view.lines = own_view.lines
+		zoom_view.tags = own_view.tags
 	target_view.tags = _tags(1 - v) if phase == Phase.OVER else {}
 	var left := m.arsenal(v)
 	var theirs := m.strikes(1 - v)
@@ -558,6 +606,9 @@ func _refresh() -> void:
 		target_title.text = "Razzo: tocca il bordo, colpisce la prima nave sulla linea"
 	elif phase == Phase.PLAY and mini(mine, theirs) <= LOW:
 		target_title.text = "Missili quasi finiti — %s: %d · %s: %d" % [players[v].name, mine, players[1 - v].name, theirs]
+		target_title.add_theme_color_override("font_color", WARNING)
+	if zoom_tap.visible:
+		target_title.text = "La tua flotta sotto attacco — tocca per saltare"
 		target_title.add_theme_color_override("font_color", WARNING)
 	target_view.queue_redraw()
 	own_view.queue_redraw()
