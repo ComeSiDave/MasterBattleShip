@@ -6,7 +6,7 @@ signal closed(picked)
 
 const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
-const PICKED := Color("a8301c")
+const Style := preload("res://view/style.gd")
 
 var title := Label.new()
 var text := Label.new()
@@ -26,12 +26,13 @@ var done_text := ""
 
 func _init() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	color = BoardView.CREAM
+	material = Style.paper()
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 12)
 	box.add_theme_constant_override("separation", 10)
 	add_child(box)
-	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_font_override("font", Style.SCRIPT)
+	title.add_theme_font_size_override("font_size", 42)
 	for label in [title, text]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -55,7 +56,7 @@ func _init() -> void:
 
 
 func _build_about() -> void:
-	about.color = BoardView.CREAM
+	about.material = Style.paper()
 	about.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	about.hide()
 	add_child(about)
@@ -64,10 +65,12 @@ func _build_about() -> void:
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
 	box.add_theme_constant_override("separation", 20)
 	about.add_child(box)
-	about_icon.stretch_mode = TextureRect.STRETCH_KEEP_CENTERED
-	about_icon.modulate = BoardView.INK
+	about_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	about_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	about_icon.custom_minimum_size.y = 260
 	box.add_child(about_icon)
-	about_name.add_theme_font_size_override("font_size", 30)
+	about_name.add_theme_font_override("font", Style.SCRIPT)
+	about_name.add_theme_font_size_override("font_size", 42)
 	about_text.add_theme_font_size_override("font_size", 20)
 	for label in [about_name, about_text]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -111,12 +114,6 @@ func _card(item: Dictionary) -> Button:
 	card.toggle_mode = item.free
 	card.mouse_filter = MOUSE_FILTER_PASS if item.free else MOUSE_FILTER_IGNORE  # the drags go on to the scroll
 	card.self_modulate.a = 1.0 if item.free else 0.75
-	var style := StyleBoxFlat.new()
-	style.bg_color = PICKED
-	style.set_corner_radius_all(6)
-	style.set_content_margin_all(7)
-	for state in ["pressed", "hover_pressed"]:
-		card.add_theme_stylebox_override(state, style)
 	card.toggled.connect(func(_on): _count())
 	var symbol := Button.new()
 	symbol.icon = Armory.ICONS[item.ship.weapon]
@@ -130,7 +127,7 @@ func _card(item: Dictionary) -> Button:
 
 
 func _explain(weapon: String) -> void:
-	about_icon.texture = Armory.ICONS[weapon]
+	about_icon.texture = Armory.PLATES[weapon]
 	about_name.text = Armory.NAMES[weapon].capitalize()
 	about_text.text = Armory.kind(weapon) + ".\n" + Armory.ABOUT[weapon]
 	about.show()

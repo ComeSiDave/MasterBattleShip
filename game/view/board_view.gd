@@ -1,5 +1,5 @@
 extends Control
-## Draws a 2D board plus a one-cell margin. Tap a cell to fire, tap the margin to aim the radar.
+## Draws a 2D board plus a one-cell margin, where the clouds dissolve into the paper. Tap a cell to fire, tap the margin to aim the radar.
 
 signal cell_pressed(cell: PackedInt32Array)
 signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
@@ -7,16 +7,16 @@ signal arrow_pressed(dir: PackedInt32Array)  # one of the arrows around `aim`
 
 const CELL := 36  # full size of a 10 x 10 board; line widths and fonts are drawn for this size
 const SPAN := 12.0  # sides of the clouds' own cells in a board and its frame, whatever the grid: clouds never change size
-const LETTERS := "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+const SPILL := 0.6  # how far the clouds go on past the grid, in cells
 const NO_AIM := Vector2i(-9, -9)
-const INK := Color("0e2c34")
-const CREAM := Color("f6ead0")
+const Style := preload("res://view/style.gd")
+const INK := Style.INK
+const CREAM := Style.CREAM
+const FONT := Style.TYPE
 const Armory := preload("res://view/armory.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
 const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
-const FRAME := preload("res://view/frame.gdshader")
-const FONT := preload("res://assets/STIXGeneralBol.ttf")
 const HOLE := 0.62  # radius of a hole, in cells
 const WOUND := 0.75  # of the one that shows a ship
 const LONE := 0.36  # and of the one of a lone hit
@@ -35,8 +35,6 @@ const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
 const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 7.0, 2.4]
 const STROKES := preload("res://assets/strokes.png")  # one per row
 const SCORCH := preload("res://assets/scorch.png")
-## Brass fittings. Rows: pointer, echo hook, corner plate. Columns: turned right, down, left, up.
-const MARKS := preload("res://assets/marks.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const ECHO_TIME := 0.7  # seconds from the mark where a ray goes in to the one where it comes out
@@ -64,7 +62,6 @@ var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, shot cell] -> clock when this view first showed it
 var beams := {}  # [board, ray number] -> clock when this view first showed it
 var clock := 0.0
-var frame := _layer(FRAME)
 var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
@@ -167,26 +164,11 @@ func _gui_input(event: InputEvent) -> void:
 func _draw() -> void:
 	var w: int = board.dims[0]
 	var h: int = board.dims[1]
-	for i in 4:
-		_fitting(2, i, [Vector2i(-1, -1), Vector2i(w, -1), Vector2i(w, h), Vector2i(-1, h)][i])
-	# Edge labels: letters above/below, numbers left/right. They are also the radar targets.
-	var marked := {}
-	for ray in rays:
-		marked[ray["in"]] = true
-		if _beam_age(ray) >= 0.0 and ray.echo >= 0:
-			marked[ray.out] = true
-	for x in w:
-		_label(Vector2i(x, -1), LETTERS[x], marked)
-		_label(Vector2i(x, h), LETTERS[x], marked)
-	for y in h:
-		_label(Vector2i(-1, y), str(y + 1), marked)
-		_label(Vector2i(w, y), str(y + 1), marked)
 	var sky := Rect2(Vector2.ONE * cell_size, Vector2(w, h) * cell_size)
-	for x in w + 1:
-		draw_line(sky.position + Vector2(x * cell_size, 0), sky.position + Vector2(x * cell_size, sky.size.y), Color(INK, 0.22))
-	for y in h + 1:
-		draw_line(sky.position + Vector2(0, y * cell_size), sky.position + Vector2(sky.size.x, y * cell_size), Color(INK, 0.22))
-	draw_rect(sky.grow(1), INK, false, 3)
+	for i in w + 1:
+		_rule(Vector2(sky.position.x + i * cell_size, sky.position.y), Vector2(0, sky.size.y), i, i % w == 0)
+	for i in h + 1:
+		_rule(Vector2(sky.position.x, sky.position.y + i * cell_size), Vector2(sky.size.x, 0), i + 40, i % h == 0)
 	var fallen := {}  # cells of ships already below the clouds
 	for ship in board.ships:
 		if falls.get(ship, 0.0) >= PIERCE:
@@ -223,11 +205,11 @@ func _draw() -> void:
 		_draw_aim()
 	if first != NO_AIM:
 		draw_rect(_rect(first), Color(CREAM, 0.55))
-		draw_texture_rect(Armory.ICONS.missile, _rect(first).grow(-cell_size * 0.12), false, INK)
+		draw_texture_rect(Armory.ICONS.missile, _rect(first).grow(-cell_size * 0.06), false)
 	_draw_touch()
 
 
-## Layers under the grid: frame, random land, what is below the clouds, clouds with holes.
+## Layers under the grid: random land, what is below the clouds, clouds with holes.
 func _layer(shader: Shader) -> ColorRect:
 	var layer := ColorRect.new()
 	layer.show_behind_parent = true
@@ -247,11 +229,12 @@ func _dress_board() -> void:
 		board.set_meta("land", Vector2(randf(), randf()) * 200.0)
 		board.set_meta("sky", randi() % 1000)
 	var cells := Vector2(board.dims[0], board.dims[1])
-	frame.size = custom_minimum_size
-	frame.material.set_shader_parameter("cells", cells + Vector2.ONE * 2)
-	for layer in [land, wrecks, clouds]:
+	for layer in [land, wrecks]:
 		layer.position = Vector2.ONE * cell_size
 		layer.size = cells * cell_size
+	clouds.position = Vector2.ONE * cell_size * (1.0 - SPILL)
+	clouds.size = (cells + Vector2.ONE * 2 * SPILL) * cell_size
+	clouds.material.set_shader_parameter("spill", SPILL * scope)
 	var sky := cells * scope
 	land.material.set_shader_parameter("cells", sky)
 	land.material.set_shader_parameter("origin", board.get_meta("land"))
@@ -463,7 +446,7 @@ func _draw_tag(ship, weapon: String, text: String) -> void:
 	var slip := Rect2(c - area / 2, area)
 	draw_rect(slip, CREAM)
 	draw_rect(slip, INK, false, 1.0)
-	draw_texture_rect(Armory.ICONS[weapon], Rect2(slip.position + Vector2(side * 0.12, side * 0.05), Vector2.ONE * side * 0.9), false, INK)
+	draw_texture_rect(Armory.ICONS[weapon], Rect2(slip.position + Vector2(side * 0.12, side * 0.05), Vector2.ONE * side * 0.9), false)
 	draw_string(FONT, slip.position + Vector2(side * 1.08, side / 2 + FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, INK)
 
 
@@ -472,16 +455,19 @@ func _draw_known(cell: PackedInt32Array) -> void:
 	var slip := _rect(Vector2i(cell[0], cell[1])).grow(-cell_size * 0.08)
 	draw_rect(slip, Color(CREAM, 0.85))
 	draw_rect(slip, INK, false, 1.5)
-	draw_texture_rect(Armory.ICONS.flak, slip.grow(-cell_size * 0.04), false, INK)
+	draw_texture_rect(Armory.ICONS.flak, slip.grow(-cell_size * 0.02), false)
 
 
-## A ship was heard in this column or row: its letter or number, at both ends, is noted in red.
+## A ship was heard in this column or row: the whole of it is washed in red, with a pointer at both ends.
 func _draw_line(line: Dictionary) -> void:
-	for end in [-1, board.dims[1 - line.axis]]:
-		var cell := Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at)
-		draw_rect(_rect(cell).grow(-1), CREAM)
-		draw_rect(_rect(cell).grow(-1), RAY_COLORS[0], false, 2)
-		_write(_rect(cell).get_center(), LETTERS[line.at] if line.axis == 0 else str(line.at + 1), 19, RAY_COLORS[0])
+	var along := Vector2(0, 1) if line.axis == 0 else Vector2(1, 0)
+	var last: int = board.dims[1 - line.axis]
+	var band := _rect(Vector2i(line.at, 0) if line.axis == 0 else Vector2i(0, line.at))
+	band.size += along * cell_size * (last - 1)
+	draw_rect(band, Color(Style.RED, 0.2))
+	draw_rect(band.grow(-1), Color(Style.RED, 0.75), false, 2.0)
+	for end in [-1, last]:
+		_draw_pointer(Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at), along if end < 0 else -along, Style.RED)
 
 
 ## Brackets that close on the cell under the finger.
@@ -523,7 +509,7 @@ func _gusts() -> Array:
 	return gusts
 
 
-## What a ray leaves on the frame. It came home: a brass hook with the steps there and back.
+## What a ray leaves on the frame. It came home: an arrow that turns back, with the steps there and back.
 ## It left elsewhere: two pointers of the same colour and roman number, inwards and outwards.
 func _draw_mark(ray: Dictionary) -> void:
 	var inward: Vector2 = ray.dir
@@ -531,22 +517,20 @@ func _draw_mark(ray: Dictionary) -> void:
 	if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(ray["in"]):  # a lookout on the clouds: a slip to read it on
 		draw_rect(_rect(ray["in"]), Color(CREAM, 0.85))
 	if ray.echo > 0 and out:
-		_fitting(1, TURNS.find(inward), ray["in"])
-		# The hook is open outwards, so its number sits a little out of the centre.
-		_write(_rect(ray["in"]).get_center() - inward * cell_size * 0.06, str(ray.echo), 20, INK)
+		_draw_echo(ray["in"], inward, str(ray.echo))
 		return
-	_fitting(0, TURNS.find(inward), ray["in"], _ray_color(ray))
+	_draw_pointer(ray["in"], inward, _ray_color(ray))
 	_name_mark(ray, ray["in"])
 	if out and ray.echo >= 0:
-		_fitting(0, TURNS.find(ray.away), ray.out, _ray_color(ray))
+		_draw_pointer(ray.out, ray.away, _ray_color(ray))
 		_name_mark(ray, ray.out)
 
 
 func _name_mark(ray: Dictionary, cell: Vector2i) -> void:
 	if ray.rocket:
-		draw_texture_rect(Armory.ICONS.rocket, _rect(cell).grow(-cell_size * 0.24), false, CREAM)
+		draw_texture_rect(Armory.ICONS.rocket, _rect(cell).grow(-cell_size * 0.22), false)
 	else:
-		_write(_rect(cell).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 12, CREAM)
+		_write(_rect(cell).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 13, _ray_color(ray))
 
 
 ## The lookout about to drop: its cell, and an arrow for each way it can look.
@@ -557,17 +541,47 @@ func _draw_aim() -> void:
 		var cell := aim + Vector2i(TURNS[i])
 		if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(cell):
 			draw_rect(_rect(cell), Color(CREAM, 0.8))
-			_fitting(0, i, cell, RAY_COLORS[0])
+			_draw_pointer(cell, TURNS[i], Style.RED)
 
 
-## Direction from a margin cell into the board.
-func _inward(margin: Vector2i) -> Vector2:
-	return Vector2(1, 0) if margin.x < 0 else Vector2(-1, 0) if margin.x >= board.dims[0] else Vector2(0, 1) if margin.y < 0 else Vector2(0, -1)
+
+## A line of the grid, ruled by hand: it runs a little past the sky, never by the same length.
+func _rule(from: Vector2, along: Vector2, salt: int, edge: bool) -> void:
+	var way := along.normalized()
+	var points := PackedVector2Array()
+	for i in 9:
+		var t := i / 8.0
+		var over := cell_size * (0.14 + 0.1 * sin(salt * 2.3 + t * 4.0)) * (2.0 * t - 1.0) if i % 8 == 0 else 0.0
+		points.append(from + along * t + way * over + way.orthogonal() * 0.5 * sin(i * 2.1 + salt * 1.7))
+	draw_polyline(points, Color(INK, 0.8 if edge else 0.42), 1.2 if edge else 0.8, true)
 
 
-func _fitting(row: int, turn: int, cell: Vector2i, tint := Color.WHITE) -> void:
-	var side := MARKS.get_width() / 4.0
-	draw_texture_rect_region(MARKS, _rect(cell), Rect2(Vector2(turn, row) * side, Vector2.ONE * side), tint)
+## A paper tag cut like an arrow, with an edge of its own colour.
+func _draw_pointer(cell: Vector2i, way: Vector2, color: Color) -> void:
+	var c := _rect(cell).get_center()
+	var k := cell_size / 36.0
+	var shape := PackedVector2Array()
+	for p in [Vector2(-15, -10), Vector2(5, -10.5), Vector2(16, 0), Vector2(5, 10.5), Vector2(-15, 10), Vector2(-10, 0)]:
+		shape.append(c + (p as Vector2).rotated(way.angle()) * k)
+	draw_colored_polygon(shape, CREAM)
+	shape.append(shape[0])
+	draw_polyline(shape, color, maxf(1.0, 2.0 * k), true)
+
+
+## An arrow that goes in and comes back; `way` points into the board.
+func _draw_echo(cell: Vector2i, way: Vector2, steps: String) -> void:
+	var c := _rect(cell).get_center()
+	var k := cell_size / 36.0
+	var path := PackedVector2Array([Vector2(-15, -11)])
+	for i in 9:
+		path.append(Vector2(3, 0) + Vector2.from_angle(-PI / 2 + PI * i / 8.0) * 11.0)
+	path.append(Vector2(-12, 11))
+	var turn := Transform2D(way.angle(), Vector2.ONE * k, 0.0, c)
+	draw_polyline(turn * path, Color(CREAM, 0.8), 6.0 * k, true)
+	draw_circle(c, 9.0 * k, Color(CREAM, 0.7), true, -1.0, true)
+	draw_polyline(turn * path, INK, 2.2 * k, true)
+	draw_polyline(turn * PackedVector2Array([Vector2(-8, 6), Vector2(-14, 11), Vector2(-8, 16)]), INK, 2.2 * k, true)
+	_write(c, steps, 17 if steps.length() < 2 else 14, INK)
 
 
 func _center(cell: PackedInt32Array) -> Vector2:
@@ -577,10 +591,6 @@ func _center(cell: PackedInt32Array) -> Vector2:
 func _rect(cell: Vector2i) -> Rect2:
 	return Rect2(Vector2(cell + Vector2i.ONE) * cell_size, Vector2.ONE * cell_size)
 
-
-func _label(cell: Vector2i, text: String, marked: Dictionary) -> void:
-	if not marked.has(cell):
-		_write(_rect(cell).get_center() - _inward(cell) * cell_size * 0.01, text, 19, INK)
 
 
 ## Text centred on a point; `size` is for full-size cells.

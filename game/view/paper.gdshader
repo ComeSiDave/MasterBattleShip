@@ -1,7 +1,11 @@
 shader_type canvas_item;
-// The table the board lies on: an old sheet of map paper, stained and darker towards the edges.
+// A nautical chart on skin, darker and uneven towards the edges of the screen. It never stretches: past its own size it goes on mirrored.
 
-uniform vec2 area = vec2(440.0, 790.0);
+uniform sampler2D chart : filter_linear, repeat_disable;
+uniform float top = 0.0;  // where the chart starts, so that its rays meet under the compass rose
+
+const vec2 SHEET = vec2(440.0, 1000.0);
+varying vec2 at;
 
 float hash(vec2 p) {
 	return fract(sin(dot(p, vec2(41.3, 289.1))) * 9871.7);
@@ -13,12 +17,14 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5;
 }
 
+void vertex() {
+	at = VERTEX;
+}
+
 void fragment() {
-	vec2 p = UV * area / 36.0;
-	float stain = noise(p * 0.35) + 0.5 * noise(p * 0.9 + 7.0) + 0.25 * noise(p * 2.3 + 3.0);
-	float fibre = noise(vec2(p.x * 6.0, p.y * 26.0)) + noise(vec2(p.x * 26.0, p.y * 6.0));
-	vec3 color = vec3(0.80, 0.70, 0.52) + 0.10 * stain + 0.03 * fibre;
-	vec2 rim = min(p, area / 36.0 - p);
-	float edge = 1.0 - smoothstep(0.0, 2.6, min(rim.x + 0.8, rim.y) + stain * 1.4);
-	COLOR = vec4(mix(color, vec3(0.50, 0.37, 0.22), 0.55 * edge), 1.0);
+	vec2 uv = mod(abs((at - vec2(0.0, top)) / SHEET), 2.0);
+	vec3 color = texture(chart, 1.0 - abs(1.0 - uv)).rgb;
+	vec2 far = at / max(UV, vec2(0.0001)) - at;
+	float rim = min(min(at.x, at.y), min(far.x, far.y)) + 16.0 * noise(at / 30.0) + 7.0 * noise(at / 9.0);
+	COLOR = vec4(mix(color, vec3(0.41, 0.25, 0.13), 0.5 * pow(clamp(1.0 - rim / 34.0, 0.0, 1.0), 2.4)), 1.0);
 }

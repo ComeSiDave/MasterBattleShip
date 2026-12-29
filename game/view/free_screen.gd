@@ -3,7 +3,7 @@ extends ColorRect
 
 signal chosen(rules: Resource, vs_ai: bool, ai_level: int)
 
-const BoardView := preload("res://view/board_view.gd")
+const Style := preload("res://view/style.gd")
 const Rules := preload("res://core/match_rules.gd")
 
 var width := HSlider.new()
@@ -14,7 +14,7 @@ var ai_level := OptionButton.new()
 
 func _init() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	color = BoardView.CREAM
+	material = Style.paper()
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 28)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -22,7 +22,8 @@ func _init() -> void:
 	add_child(box)
 	var title := Label.new()
 	title.text = "Partita libera"
-	title.add_theme_font_size_override("font_size", 30)
+	title.add_theme_font_override("font", Style.SCRIPT)
+	title.add_theme_font_size_override("font_size", 42)
 	about.add_theme_font_size_override("font_size", 20)
 	for label in [title, about]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -61,4 +62,4 @@ func _rules() -> Resource:
 
 
 func _tell() -> void:
-	about.text = "Cielo %d × %d\nNavi per parte: %s caselle" % [width.value, height.value, ", ".join(Array(_rules().fleet).map(func(n): return str(n)))]
+	about.text = "Cielo %d per %d\nNavi per parte: %s caselle" % [width.value, height.value, ", ".join(Array(_rules().fleet).map(func(n): return str(n)))]
