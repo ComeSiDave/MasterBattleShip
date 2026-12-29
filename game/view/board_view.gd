@@ -37,10 +37,12 @@ const STROKES := preload("res://assets/strokes.png")  # one per row
 const SCORCH := preload("res://assets/scorch.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
-const ECHO_TIME := 0.7  # seconds from the mark where a ray goes in to the one where it comes out
+const ECHO_TIME := 1.0  # seconds from the mark where a ray goes in to the one where it comes out, however long its path
+const GUST_SPEED := 8.0  # cells per second
+const GUST_REACH := 3  # cells where the radar is seen ploughing through the clouds, going in and coming out
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
-const WAKE_TIME := 2.2  # seconds the clouds take to settle after a blast
+const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a blast
 ## Every ship is drawn once per direction, so the light always comes from the top left.
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. The second look is for ships that carry no missiles.
@@ -242,7 +244,7 @@ func _dress_board() -> void:
 	clouds.material.set_shader_parameter("cells", sky)
 
 
-## Everything that moves the clouds now: the wind and the missiles.
+## Everything that moves the clouds now: the wind, the radar, the missiles.
 func _stir() -> void:
 	var holes := _holes()
 	for layer in [land, clouds]:
@@ -309,7 +311,7 @@ func _process(delta: float) -> void:
 		if falls[ship] < 1.0:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
-	var flying := rays.any(func(ray): return _beam_age(ray) < delta)
+	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
 	if flying or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
 	if falling or flying or clock - touched_at < TOUCH_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
@@ -498,10 +500,22 @@ func _ray_color(ray: Dictionary) -> Color:
 	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 
 
-## A missile bursts through the clouds: [where, in cells of the clouds; when; direction; whether it bursts].
-## The radar moves nothing: where a ray went is for the player to work out from its two marks.
+## What tears the clouds: [where, in cells of the clouds; when; direction; whether it bursts]. A missile bursts.
+## The radar is a gust, seen only as it goes in and as it comes out: what it met in between is for the player to work out.
 func _gusts() -> Array:
 	var gusts := []
+	for ray in rays:
+		if _beam_age(ray) >= WAKE_TIME:
+			continue
+		var size: int = ray.path.size()
+		for i in size:
+			var left := size - i  # cells before it is out
+			if i >= GUST_REACH and (left > GUST_REACH or ray.echo < 0):  # -1: it never came out
+				continue
+			var at := _center(ray.path[i])
+			var way: Vector2 = ray.away if left == 1 else (_center(ray.path[i + 1]) - at) / cell_size
+			var when: float = (i + 0.5) / GUST_SPEED if i < GUST_REACH else ECHO_TIME - (left - 0.5) / GUST_SPEED
+			gusts.append([(at / cell_size - Vector2.ONE) * scope, beams[[board, ray.n]] + when, way, false])
 	for cell in board.shots:
 		var when: float = booms.get([board, cell], clock)
 		if clock - when < WAKE_TIME:
