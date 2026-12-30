@@ -5,16 +5,12 @@ const Style := preload("res://view/style.gd")
 signal opened
 
 const TIME := 0.9  # seconds to come out of the rose and unroll
-const ROSE := 94.0
-const DISC := 54.0  # radius of the raised patch it lies on, see design/bozze/targhette.py
-const SKIN := preload("res://assets/parchment.webp")
-const DISC_RAISED := preload("res://assets/plaque_round_main.png")
-const DISC_SUNK := preload("res://assets/plaque_round_sunk.png")
+const ROSE := 100.0
+const INK := 0.76  # of the rose, see print.gdshader; under the finger it is darker
 const ROLL := 44.0  # height of the part still rolled up, with its shadow; at first it is thicker
 const SWING := 6.0  # seconds between one swing of the needle and the next: it says that the rose is alive
 const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
 
-var disc := Control.new()  # stays still while the rose turns, so that the light does not
 var rose := TextureButton.new()
 var hub := Vector2.ZERO
 var seen := false  # whether it has ever been opened: then the rose needs not call any more
@@ -54,9 +50,8 @@ func _init() -> void:
 	roll.mouse_filter = MOUSE_FILTER_IGNORE
 	roll.hide()
 	add_child(roll)
-	disc.mouse_filter = MOUSE_FILTER_IGNORE
-	disc.draw.connect(_draw_disc)
-	add_child(disc)
+	rose.material = ShaderMaterial.new()
+	rose.material.shader = preload("res://view/print.gdshader")
 	rose.ignore_texture_size = true
 	rose.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	rose.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
@@ -100,30 +95,14 @@ func _swing() -> void:
 		tween.tween_property(rose, "rotation", angle, 0.35).set_trans(Tween.TRANS_SINE)
 
 
-## Under the finger the patch sinks, and the rose with it.
 func _press() -> void:
-	rose.position = hub - rose.size / 2 + (Vector2(0.5, 1.5) if rose.button_pressed else Vector2.ZERO)
-	disc.queue_redraw()
-
-
-func _draw_disc() -> void:
-	var down := Vector2(0.5, 1.5) if rose.button_pressed else Vector2.ZERO
-	var edge := PackedVector2Array()
-	var uvs := PackedVector2Array()
-	for i in 72:  # a round of the same skin hides what is below
-		edge.append(down + Vector2.from_angle(TAU * i / 72.0) * DISC)
-		uvs.append((edge[i] + Vector2(140, 300)) / Vector2(440, 1000))
-	disc.draw_polygon(edge, [Color.WHITE], uvs, SKIN)
-	var plaque := DISC_SUNK if rose.button_pressed else DISC_RAISED
-	var side := plaque.get_size() / Style.InkBox.SCALE
-	disc.draw_texture_rect(plaque, Rect2(down - side / 2, side), false, Color(Style.INK, 0.92))
+	rose.material.set_shader_parameter("ink", 1.0 if rose.button_pressed else INK)
 
 
 ## Where the rose lies on the chart: its middle.
 func place(p_hub: Vector2) -> void:
 	hub = p_hub
-	disc.position = hub
-	_press()
+	rose.position = hub - rose.size / 2
 	if open:
 		_unroll(1.0)
 
@@ -169,19 +148,19 @@ func read(on: bool) -> void:
 
 
 ## The chart comes out from under the rose: first as a small roll that slides out and widens, then it comes down.
-## Its rays start where the rose is.
+## It holds the rose too, printed on it, and its rays start there.
 func _unroll(t: float) -> void:
 	var screen := get_viewport_rect().size
 	var wide := minf(screen.x - 28, 640 if help.visible else 420)
 	var out := smoothstep(0.0, 0.45, t)
 	var fall := smoothstep(0.25, 1.0, t)
-	var top := hub.y + lerpf(0.0, -10.0, out)
-	var head := DISC + 26.0  # free of entries: the rose lies on it
+	var top := hub.y + lerpf(0.0, -minf(ROSE / 2 + 6.0, hub.y), smoothstep(0.0, 0.4, fall))
+	var head := hub.y - top + ROSE / 2 + 16.0  # free of entries: the rose is there
 	var left := clampf(hub.x - wide / 2, 14, screen.x - 14 - wide)
 	box.position = Vector2(26, head)
 	box.size = Vector2(wide - 52, 0)
 	var full := minf(box.get_combined_minimum_size().y + head + 36, screen.y - top - ROLL / 2)
-	var now := lerpf(DISC * 1.5, wide, out)
+	var now := lerpf(ROSE * 0.75, wide, out)
 	sheet.position = Vector2(lerpf(hub.x - now / 2, left, out), top)
 	sheet.size = Vector2(now, full * fall)
 	box.position.x += left - sheet.position.x
