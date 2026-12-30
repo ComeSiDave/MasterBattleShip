@@ -100,19 +100,17 @@ func _swing() -> void:
 
 ## Under the finger the patch sinks, and the rose with it.
 func _press() -> void:
-	rose.position = hub - rose.size / 2 + (Vector2(1.0, 3.0) if rose.button_pressed else Vector2.ZERO)
+	rose.position = hub - rose.size / 2 + (Vector2(0.5, 1.5) if rose.button_pressed else Vector2.ZERO)
 	disc.queue_redraw()
 
 
 func _draw_disc() -> void:
 	var edge := PackedVector2Array()
-	var line := PackedVector2Array()
-	var down := Vector2(1.0, 3.0) if rose.button_pressed else Vector2.ZERO
+	var down := Vector2(0.5, 1.5) if rose.button_pressed else Vector2.ZERO
 	for i in 72:
 		var way := Vector2.from_angle(TAU * i / 72.0)
 		edge.append(down + way * (DISC + 0.8 * sin(i * 1.3) + 0.7 * sin(i * 2.9)))
-		line.append(down + way * (DISC - 3.5 + 0.3 * sin(i * 1.9)))
-	InkBox.patch(disc.get_canvas_item(), edge, InkBox.SUNK if rose.button_pressed else InkBox.MAIN, line)
+	InkBox.patch(disc.get_canvas_item(), edge, InkBox.SUNK if rose.button_pressed else InkBox.MAIN, true)
 	for i in 72:
 		var way := Vector2.from_angle(TAU * i / 72.0)
 		disc.draw_line(down + way * (DISC - 3.5), down + way * (DISC - (7.5 if i % 6 == 0 else 5.5)), Color(Style.INK, 0.7), 0.8, true)

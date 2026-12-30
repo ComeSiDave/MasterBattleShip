@@ -43,7 +43,7 @@ const GUST_SPEED := 8.0  # cells per second
 const GUST_REACH := 3  # cells where the radar is seen ploughing through the clouds, going in and coming out
 const SLIP := 14.0  # pixels a finger can slide and still tap
 const STROKE := 0.45  # cells of the clouds between the gusts under a finger that slides
-const MAX_STROKES := 24
+const MAX_STROKES := 32
 const SHOW_TIME := 3.0  # seconds a weapon shows where it can strike: two beats, then it stays and fades
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
@@ -52,6 +52,7 @@ const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a bl
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. The second look is for ships that carry no missiles.
 const SHIPS := {
+	1: [[preload("res://assets/ship_moo_0.png"), preload("res://assets/ship_moo_1.png"), preload("res://assets/ship_moo_2.png"), preload("res://assets/ship_moo_3.png")]],
 	2: [[preload("res://assets/ship_bal_0.png"), preload("res://assets/ship_bal_1.png"), preload("res://assets/ship_bal_2.png"), preload("res://assets/ship_bal_3.png")]],
 	3: [[preload("res://assets/ship_man_0.png"), preload("res://assets/ship_man_1.png"), preload("res://assets/ship_man_2.png"), preload("res://assets/ship_man_3.png")],
 		[preload("res://assets/ship_wha_0.png"), preload("res://assets/ship_wha_1.png"), preload("res://assets/ship_wha_2.png"), preload("res://assets/ship_wha_3.png")]],
@@ -187,9 +188,10 @@ func _slide(at: Vector2) -> void:
 		touched = NO_AIM
 		queue_redraw()
 	var way := (at - stroke) / cell_size * scope
-	if down == Vector2.INF and way.length() > STROKE:
+	var big := minf(1.0, scope * 6 / SPAN)  # as on the 6 x 6 sky, where it feels right: a smaller grid gets a smaller, slower gust
+	if down == Vector2.INF and way.length() > STROKE * big:
 		stroke = at
-		strokes.push_front([(at / cell_size - Vector2.ONE) * scope, clock, way.normalized(), false])
+		strokes.push_front([(at / cell_size - Vector2.ONE) * scope, clock, way.normalized() * big, false])
 		strokes.resize(mini(strokes.size(), MAX_STROKES))
 
 
@@ -317,7 +319,7 @@ func _holes() -> PackedVector4Array:
 		if ship.is_sunk():
 			last += FALL_TIME
 		for cell in ship.hits:
-			struck[cell] = [last, ship.hits.size(), WRECK_GAP if ship.is_sunk() else HOLLOW]
+			struck[cell] = [last, maxi(2, ship.hits.size()) if ship.is_sunk() else ship.hits.size(), WRECK_GAP if ship.is_sunk() else HOLLOW]
 	var shots: Array = board.shots.keys()
 	shots.reverse()  # the latest first, in case there are too many
 	for cell in shots:
@@ -375,14 +377,14 @@ func _process(delta: float) -> void:
 
 ## The textures of a ship, one per pose.
 static func art(length: int, weapon: String) -> Array:
-	var looks: Array = SHIPS[clampi(length, 2, 5)]  # ponytail: other lengths stretch the closest art
+	var looks: Array = SHIPS[clampi(length, 1, 5)]  # ponytail: other lengths stretch the closest art
 	return looks[0 if weapon == "missile" else looks.size() - 1]
 
 
 ## Where and how to draw a ship: {texture, size, middle, angle}.
 func _pose(ship) -> Dictionary:
 	var n: int = ship.cells.size()
-	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2.RIGHT
+	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2(1, ship.mirror)
 	return {
 		"texture": art(n, weapons[board.ships.find(ship)])[maxi(0, POSES.find(step))],
 		"size": Vector2(n * step.length(), SPRITE) * cell_size,
@@ -499,6 +501,8 @@ func _draw_tag(ship, weapon: String, text: String) -> void:
 	var words := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var area := Vector2(side * 1.15 + words + (cell_size * 0.12 if text != "" else 0.0), side)
 	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
+	if ship.cells.size() == 1:
+		c.y += cell_size * 0.75  # it would hide which way a balloon leans
 	var slip := Rect2(c - area / 2, area)
 	draw_rect(slip, CREAM)
 	draw_rect(slip, INK, false, 1.0)
@@ -612,7 +616,7 @@ func _ray_color(ray: Dictionary) -> Color:
 	return RAY_COLORS[(ray.n - 1) % RAY_COLORS.size()]
 
 
-## What tears the clouds: [where, in cells of the clouds; when; direction; whether it bursts]. A missile bursts.
+## What tears the clouds: [where, in cells of the clouds; when; direction; whether it bursts].
 ## The radar is a gust, seen only as it goes in and as it comes out: what it met in between is for the player to work out.
 func _gusts() -> Array:
 	var gusts := []

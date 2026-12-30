@@ -91,9 +91,9 @@ func observe(e: Dictionary) -> void:
 		if c != e.get("cell") and _is_unknown(c):
 			empty[c] = true
 	if e.has("cell"):
-		observe_missile(e.cell, e.result)
+		observe_missile(e.cell, e.result, e.get("mirror", 1))
 	if e.has("more"):
-		observe_missile(e.more.cell, e.more.result)
+		observe_missile(e.more.cell, e.more.result, e.more.get("mirror", 1))
 	if e.has("exit"):
 		observe_ray(e.start, e.dir, e.exit, e.exit_dir, e.echo)
 
@@ -103,7 +103,8 @@ func overhear(e: Dictionary) -> void:
 	lines.append_array(e.get("lines", []))
 
 
-func observe_missile(cell: PackedInt32Array, result: String) -> void:
+## `mirror`: which way a sunk balloon leaned.
+func observe_missile(cell: PackedInt32Array, result: String, mirror := 1) -> void:
 	if result == "parried":
 		sure[cell] = true
 		return
@@ -140,7 +141,7 @@ func observe_missile(cell: PackedInt32Array, result: String) -> void:
 			if a[i] != b[i]:
 				return a[i] < b[i]
 		return false)
-	var step: PackedInt32Array = _add(wreck[1], _scale(wreck[0], -1)) if wreck.size() > 1 else steps[0]
+	var step: PackedInt32Array = _add(wreck[1], _scale(wreck[0], -1)) if wreck.size() > 1 else Board.directions(dims.size(), 1)[0 if mirror == 1 else 1]
 	sunk_ships.append({"start": wreck[0], "step": step, "length": wreck.size()})
 
 
@@ -190,6 +191,8 @@ func _build_tables() -> void:
 			placements[length] = []
 			for start in cells:
 				for s in steps.size():
+					if length == 1 and not Board.leans(steps[s]):
+						continue
 					if _in_bounds(_add(start, _scale(steps[s], length - 1))):
 						placements[length].append(_placement(start, s, length))
 

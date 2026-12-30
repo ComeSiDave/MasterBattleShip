@@ -23,7 +23,10 @@ func in_bounds(cell: PackedInt32Array) -> bool:
 
 ## Places a ship of `length` cells from `start`, moving by `step` (±1 on one axis,
 ## or on two axes for a diagonal ship). Fails if it leaves the board or touches a ship.
+## A single cell is a balloon: always a mirror, so it needs a diagonal step to know which way it leans.
 func place_ship(start: PackedInt32Array, step: PackedInt32Array, length: int) -> bool:
+	if length == 1 and not leans(step):
+		return false
 	var cells: Array[PackedInt32Array] = []
 	for k in length:
 		var cell := _offset(start, step, k)
@@ -61,7 +64,7 @@ func place_random_fleet(lengths: Array, rng: RandomNumberGenerator) -> void:
 				var start := PackedInt32Array()
 				for size in dims:
 					start.append(rng.randi_range(0, size - 1))
-				var steps := directions(dims.size())
+				var steps := directions(dims.size(), length)
 				if place_ship(start, steps[rng.randi_range(0, steps.size() - 1)], length):
 					placed += 1
 					break
@@ -143,8 +146,12 @@ static func neighbour_offsets(n: int) -> Array:
 	return offsets.filter(func(o): return Array(o).any(func(v): return v != 0))
 
 
-## Ship directions in n dimensions: one axis (straight) or two axes (diagonal), one sign per line.
-static func directions(n: int) -> Array:
+static func leans(step: PackedInt32Array) -> bool:
+	return Array(step).count(0) == step.size() - 2
+
+
+## Ship directions in n dimensions: one axis (straight) or two axes (diagonal), one sign per line. A ship of one cell only leans.
+static func directions(n: int, length := 2) -> Array:
 	var out := []
 	for a in n:
 		var straight := PackedInt32Array()
@@ -157,7 +164,7 @@ static func directions(n: int) -> Array:
 				var diagonal := straight.duplicate()
 				diagonal[b] = s
 				out.append(diagonal)
-	return out
+	return out.filter(leans) if length == 1 else out
 
 
 static func all_cells(p_dims: PackedInt32Array) -> Array:

@@ -16,8 +16,7 @@ const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
 const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
-## The places of the campaign, in order, and the hour of each level: an expedition leaves in the morning and ends in the dark.
-const EXPEDITIONS := [["Europa", ["alba", "giorno", "sera"]], ["Africa", ["alba", "notte"]]]
+const TripsScreen := preload("res://view/trips_screen.gd")
 const RULES := preload("res://data/default_rules.tres")  # the shots of every ship, for the cards
 const BOARD := 12 * BoardView.CELL  # the longest side of a full-size board, frame included
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
@@ -39,6 +38,7 @@ const LAST_LOOK := 2.5  # seconds to watch the last shot before the final screen
 enum Phase { PLACE, PLAY, LAST, OVER }  # LAST: the match is over, the last shot is still on show
 
 var campaign := Campaign.new()
+var trips := TripsScreen.new()
 var level := -1  # campaign level being played, -1 in a free match
 var m: Match
 var players: Array = []  # {name, ai}: who plays side 0 and side 1
@@ -188,6 +188,8 @@ func _ready() -> void:
 	add_child(zoom_tap)
 	zoom_tap.hide()
 	zoom_view.set_process(false)
+	trips.chosen.connect(func(trip): trips.hide(); campaign.set_out(trip); _continue())
+	add_child(trips)  # below the menu: the rose can be touched there too
 	_fill_menu()
 	add_child(menu)
 	overlay.visibility_changed.connect(func(): menu.visible = not overlay.visible)
@@ -223,7 +225,7 @@ func _name_entries() -> void:
 	menu.show_entry("campaign", level < 0)
 	for key in LEAVE:  # before the first shot there is nothing to leave; once it is over, the button below goes on
 		menu.show_entry(key, phase == Phase.PLAY)
-		menu.entries[key].text = "Sicuro? Tocca ancora" if sure == key else LEAVE[key]
+		menu.entries[key].text = "Sicuro? Tocca ancora" if sure == key else LEAVE[key] + (" la spedizione" if key == "restart" and level >= 0 else "")
 		if sure == key:
 			menu.entries[key].add_theme_color_override("font_color", WARNING)
 		else:
@@ -266,6 +268,9 @@ func _continue() -> void:
 	level = campaign.level
 	overlay.hide()
 	match campaign.stage:
+		"choose":
+			trips.open("Dove si va?", campaign.departures)
+			menu.rose.texture_normal = header.rose
 		"pick":
 			_show_pick()
 		"play":
@@ -300,14 +305,18 @@ func _show_repairs() -> void:
 	items += campaign.spoils.map(func(s): return {"ship": s, "text": _card(s) + "\nNemica: cattura", "free": true})
 	var n: int = Campaign.REPAIRS[level]
 	var text := "Sono tornate tutte. In premio, una nave nemica entra nella tua flotta: quale?" if level == 0 else "Puoi recuperare %d navi, tue o nemiche. Quelle che lasci qui non tornano." % n
-	fleet_screen.open("Livello %d vinto!" % (level + 1), text + "\n\n" + _briefing(level + 1), items, n, 0, "Livello %d" % (level + 2))
+	var trip := Campaign.trip_of(level)
+	if Campaign.trip_of(level + 1) == trip:
+		fleet_screen.open("Livello %d vinto!" % (level + 1), text + "\n\n" + _briefing(level + 1), items, n, 0, "Livello %d" % (level + 2))
+	else:
+		fleet_screen.open("%s è tua!" % Campaign.EXPEDITIONS[trip][0], text, items, n, 0, "Alle spedizioni")
 	_then(func(picked): campaign.repair(picked.map(func(i): return items[i].ship)))
 
 
 func _show_victory() -> void:
 	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTornata a casa", "free": false})
-	fleet_screen.open("Hai vinto, bravo!", "Tutti i livelli sono tuoi. Queste navi hanno finito la campagna con te.", items, 0, 0, "Nuova campagna")
-	_then(campaign.restart.unbind(1))
+	fleet_screen.open("Hai vinto, bravo!", "Tutti i livelli sono tuoi. Queste navi hanno finito la campagna con te.", items, 0, 0, "Alle spedizioni")
+	_then(campaign.go_home.unbind(1))
 
 
 ## What to do when the screen closes; then the campaign goes on.
@@ -318,7 +327,7 @@ func _then(action: Callable) -> void:
 
 func _card(ship: Dictionary) -> String:
 	var shots: Dictionary = RULES.loadout(ship.length, ship.weapon)
-	return "Nave %s da %d\n%s" % [Armory.NAMES[ship.weapon], ship.length, " · ".join(shots.keys().map(func(w): return "%d %s" % [shots[w], "missili" if w == "missile" else Armory.NAMES[w]]))]
+	return "%s\n%s" % ["Mongolfiera, devia il radar" if ship.length == 1 else "Nave %s da %d" % [Armory.NAMES[ship.weapon], ship.length], " · ".join(shots.keys().map(func(w): return "%d %s" % [shots[w], "missili" if w == "missile" else Armory.NAMES[w]]))]
 
 
 func _briefing(i: int) -> String:
@@ -331,7 +340,7 @@ func _new_game() -> void:
 	_start(free.rules, free.vs_ai, free.ai)
 
 
-## After a win the campaign goes on, after a loss the same level starts again at once, with the same fleet.
+## After a win the campaign goes on, after a loss the expedition is over: back to where they leave from.
 func _on_restart() -> void:
 	if level < 0:
 		_new_game()
@@ -339,10 +348,10 @@ func _on_restart() -> void:
 		_continue()
 
 
-## Throws away the match in progress and starts it again.
+## Throws away the match in progress and starts again: the whole expedition, or one could play a level until it is won.
 func _start_over() -> void:
 	if level >= 0 and phase == Phase.PLAY:
-		campaign.keep({})
+		campaign.set_out(Campaign.trip_of(level))
 	_on_restart()
 
 
@@ -375,6 +384,7 @@ func _keep() -> void:
 
 func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	m = Match.new(rules, randi())
+	trips.hide()
 	_put_away()
 	_zoom_away()
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
@@ -396,7 +406,10 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 func _on_place(cell: PackedInt32Array) -> void:
 	if phase != Phase.PLACE or m.fleet_ready(placing):
 		return
-	if not m.place_ship(placing, cell, PackedInt32Array(ORIENTATIONS[orientation])):
+	var way: Array = ORIENTATIONS[orientation]
+	if m.sides[placing].fleet[m.sides[placing].board.ships.size()] == 1:
+		way = ORIENTATIONS[randi_range(2, 3)]  # a balloon leans one way or the other, as it likes
+	if not m.place_ship(placing, cell, PackedInt32Array(way)):
 		_say("Non c'entra o tocca un'altra nave.")
 		feel.play("no")
 		return
@@ -702,13 +715,13 @@ func _fleet(side: int) -> Array:
 
 ## Where we are: the place of this level in the campaign, or a free sky.
 func _show_place() -> void:
-	var first := 0
-	for place in EXPEDITIONS if level >= 0 else []:
-		if level < first + place[1].size():
-			header.show_sky(place[0], level - first + 1, place[1].size(), level)
-			_light(place[1][level - first])
-			return
-		first += place[1].size()
+	if level >= 0:
+		var trip := Campaign.trip_of(level)
+		var place: Array = Campaign.EXPEDITIONS[trip]
+		var sky := level - Campaign.first_level(trip)
+		header.show_sky(place[0], sky + 1, place[1].size(), level)
+		_light(place[1][sky])
+		return
 	header.show_sky("Cielo libero", 0, 0, hash(m.rng_seed))
 	_light(BoardView.CloudDeck.HOURS.keys()[hash(m.rng_seed) % BoardView.CloudDeck.HOURS.size()])  # another match, another hour
 
@@ -745,9 +758,9 @@ func _refresh() -> void:
 		var fleet: Array = m.sides[placing].fleet
 		var placed: int = board.ships.size()
 		rotate_button.text = "Gira"
-		rotate_button.visible = placed < fleet.size()
+		rotate_button.visible = placed < fleet.size() and fleet[placed] > 1
 		ready_button.disabled = placed < fleet.size()
-		_say("Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
+		_say("Mongolfiera: tocca dove metterla. Devia il radar." if placed < fleet.size() and fleet[placed] == 1 else "Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
 		own_view.queue_redraw()
 		return
 	var v := _viewer()
@@ -828,7 +841,7 @@ func _low(v: int) -> String:
 func _restart_text() -> String:
 	if level < 0:
 		return "Nuova partita"
-	return ["Ricomincia", "Avanti", "Riprova"][m.winner + 1]
+	return "Avanti" if m.winner == 0 else "Alle spedizioni"
 
 
 func _verdict() -> String:

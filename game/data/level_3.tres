@@ -5,7 +5,7 @@
 [resource]
 script = ExtResource("1")
 size = PackedInt32Array(7, 9)
-enemy_fleet = PackedInt32Array(4, 3, 3, 2)
+enemy_fleet = PackedInt32Array(4, 3, 2, 1)
 enemy_weapons = PackedStringArray("radar", "missile", "missile", "missile")
 title = "il convoglio"
 story = "Rotta stretta, e una nave da carico."

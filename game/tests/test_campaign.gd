@@ -35,11 +35,15 @@ func test_losses_and_repairs_carry_over() -> void:
 func test_a_big_fleet_stays_home_and_five_fly() -> void:
 	var c := _started()
 	c.ships = range(10).map(func(i): return {"length": 2 + i % 4, "weapon": "missile"})
-	c.level = 1
-	c.lose()
+	c.departures = [c.ships]
+	c.set_out(0)
 	expect(c.stage == "pick" and c.ships.size() == 10, "too many to fly: choose")
 	c.pick([9, 0, 4])
 	expect(c.rules().fleet == PackedInt32Array([3, 2, 2]), "the ones picked, got %s" % [c.rules().fleet])
+	c.win([true, false, true])
+	expect(c.lost.is_empty(), "nobody is lost in the first level")
+	c.repair([])
+	c.pick([9, 0, 4])
 	c.win([true, false, true])
 	expect(c.ships.size() == 8 and c.lost.map(func(s): return s.length) == [3, 2], "only who flew can be lost")
 	c.repair(c.spoils)
@@ -52,8 +56,41 @@ func test_every_stage_survives_a_restart() -> void:
 	for step in [func(): pass, func(): c.win([true, false, false]), func(): c.repair(c.spoils), func(): c.keep({"seed": 1.0}), func(): c.win([false, true, false, false, false]), func(): c.repair(c.lost + c.spoils), func(): c.pick([1, 3])]:
 		step.call()
 		var again := Campaign.new(PATH)
-		for key in ["stage", "level", "ships", "flying", "lost", "spoils", "duel"]:
+		for key in ["stage", "level", "ships", "flying", "lost", "spoils", "departures", "duel"]:
 			expect(again.get(key) == c.get(key), "%s after reopening at stage %s: %s" % [key, c.stage, again.get(key)])
+	_forget()
+
+
+func test_a_defeat_ends_the_expedition() -> void:
+	var c := _started()
+	c.win([false, false, false])
+	c.repair([c.spoils[0]])
+	c.lose()
+	expect(c.stage == "choose" and c.departures.size() == 1, "home, with only the first expedition open")
+	c.set_out(0)
+	expect(c.level == 0 and c.stage == "play" and c.ships == Campaign.START, "from its first level, with the fleet it left with")
+	for i in 3:
+		c.win(c.flying.map(func(_s): return false))
+		c.repair([c.spoils[0]])
+	expect(c.stage == "choose" and c.level == 3 and c.departures.size() == 2 and c.departures[1].size() == 6, "home after the last level, and the next one opens")
+	c.set_out(1)
+	c.pick([0])
+	c.win([true])
+	c.repair([])
+	expect(c.ships.size() == 5 and c.departures[1].size() == 6, "what is lost on the way does not touch the fleet at departure")
+	c.lose()
+	var again := Campaign.new(PATH)
+	again.set_out(1)
+	expect(again.level == 3 and again.ships.size() == 6, "the second expedition again, not the first")
+	_forget()
+
+
+func test_an_older_save_goes_on() -> void:
+	var f := FileAccess.open(PATH, FileAccess.WRITE)
+	f.store_string('{"format": 3, "stage": "play", "level": 4, "flying": [0], "lost": [], "spoils": [], "ships": [{"length": 3, "weapon": "missile"}]}')
+	f.close()
+	var c := Campaign.new(PATH)
+	expect(c.level == 4 and c.departures == [Campaign.START, [{"length": 3, "weapon": "missile"}]], "it leaves again with the fleet it has now, got %s" % [c.departures])
 	_forget()
 
 
@@ -85,3 +122,4 @@ func test_level_data_is_sound() -> void:
 	for l in Campaign.LEVELS:
 		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_fleet.size() <= l.MAX_FLYING and l.title != "" and l.story != "", "a fleet that can fight: " + l.title)
 	expect(Campaign.REPAIRS.size() == Campaign.LEVELS.size() - 1, "repairs after every level but the last")
+	expect(Campaign.first_level(Campaign.EXPEDITIONS.size()) == Campaign.LEVELS.size(), "every level belongs to an expedition")

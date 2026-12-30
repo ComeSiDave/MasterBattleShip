@@ -289,6 +289,8 @@ func _strike(cell: PackedInt32Array, shooter: int) -> Dictionary:
 		for i in opp.board.ships.size():
 			if opp.board.ships[i].cells.has(cell):
 				out.lost = opp.weapons[i]
+				if opp.fleet[i] == 1:
+					out.mirror = opp.board.ships[i].mirror  # one hit does not tell which way a balloon leaned: its wreck does
 	return out
 
 

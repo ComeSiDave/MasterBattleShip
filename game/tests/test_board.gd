@@ -105,3 +105,16 @@ func test_ray_from_inside_can_be_trapped() -> void:
 	ai.observe({"cell": PackedInt32Array([4, 4]), "result": "miss", "start": PackedInt32Array([4, 4]), "dir": PackedInt32Array([1, 0]), "exit": PackedInt32Array([3, 4]), "exit_dir": PackedInt32Array([1, 0]), "echo": -1})
 	var c: PackedInt32Array = ai.choose({}).cell
 	expect(c[1] == 4 or c[0] == 4, "the AI looks for the ships that trapped it, not elsewhere: %s" % [c])
+
+
+func test_a_balloon_is_a_mirror_from_every_side() -> void:
+	for lean in [1, -1]:
+		var b := Board.new(PackedInt32Array([5, 5]))
+		expect(not b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, 0]), 1), "it has to lean")
+		expect(b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, lean]), 1), "one cell, leaning %d" % lean)
+		for way in [[0, 1], [0, -1], [1, 0], [-1, 0]]:
+			var dir := PackedInt32Array(way)
+			var start := PackedInt32Array([2 - 2 * way[0], 2 - 2 * way[1]])
+			var out: Dictionary = b.trace_ray(start, dir)
+			expect(out.exit_dir == PackedInt32Array([way[1] * lean, way[0] * lean]) and out.echo == 0, "from %s it turns aside, got %s" % [way, out.exit_dir])
+		expect(b.fire_missile(PackedInt32Array([2, 2])) == "sunk", "one hit is enough")

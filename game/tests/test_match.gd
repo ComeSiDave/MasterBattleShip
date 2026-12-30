@@ -157,7 +157,7 @@ func test_a_free_match_fits_every_sky() -> void:
 			var m := Match.new(r, w * 100 + h)
 			m.place_random(0)
 			expect(m.fleet_ready(0), "it fits %d x %d" % [w, h])
-	expect(RULES.sized(10, 10).fleet == RULES.fleet, "the classic one on 10 x 10")
+	expect(RULES.sized(10, 10).fleet == PackedInt32Array([5, 4, 3, 2, 1]), "one of each on 10 x 10")
 
 
 func test_the_damaged_ship_fires_first() -> void:

@@ -9,7 +9,7 @@ const SPARE := 2  # missiles a ship can waste and still sink two like itself
 const MAX_FLYING := 5  # ships of a side in one battle; the fleet at home has no limit
 const MIN_SIDE := 5  # smallest and largest side of a sky
 const MAX_SIDE := 14
-const DENSITY := 0.17  # of the sky taken by ships in a free match: 5 4 3 3 2 on 10 x 10
+const DENSITY := 0.17  # of the sky taken by ships in a free match, at most: 5 4 3 2 1 on 10 x 10
 
 @export var size := PackedInt32Array([10, 10])
 @export var fleet := PackedInt32Array([5, 4, 3, 3, 2])
@@ -51,11 +51,11 @@ static func sized(width: int, height: int) -> Resource:
 	var longest := clampi(int(sqrt(width * height) / 2), 2, 5)
 	var ships := []
 	var length := longest
-	while ships.size() < MAX_FLYING and room >= 2:
+	while ships.size() < MAX_FLYING and room >= 1:
 		if length <= room:
 			ships.append(length)
 			room -= length
-		length = length - 1 if length > 2 else longest
+		length = length - 1 if length > 1 else longest
 	ships.sort()
 	ships.reverse()
 	r.fleet = PackedInt32Array(ships)

@@ -14,7 +14,7 @@ uniform int peak_count = 0;
 uniform vec2 drift = vec2(0.0);  // how far the wind has blown, in cells
 uniform vec2 field = vec2(14.0);  // the board and its margin: what leaves on one side comes back on the other
 uniform vec4 gusts[64];  // x, y in cells; seconds since the gust got there; 1 where it bursts
-uniform vec2 ways[64];  // direction it blows
+uniform vec2 ways[64];  // direction it blows; its length is the size of the gust
 uniform int count = 0;
 uniform vec4 holes[48];  // craters: x, y, radius in cells, how open 0..1
 uniform int hole_count = 0;
@@ -121,12 +121,14 @@ void vertex() {
 		if (t <= 0.0) {
 			continue;
 		}
-		vec2 from = rest - gusts[i].xy;
 		float burst = gusts[i].w;
+		float big = mix(length(ways[i]), 1.0, burst);
+		vec2 from = (rest - gusts[i].xy) / big;
 		float near = exp(-dot(from, from) / mix(0.5, 1.1, burst));
 		float push = near * t * exp(1.0 - t);  // up at once, back slowly
-		vec2 aside = from - ways[i] * dot(from, ways[i]) * (1.0 - burst);
-		shove += push * (ways[i] * mix(0.7, 0.4, burst) + aside / (length(aside) + 0.25) * mix(1.2, 1.35, burst));
+		vec2 way = ways[i] / big;
+		vec2 aside = from - way * dot(from, way) * (1.0 - burst);
+		shove += push * big * (way * mix(0.7, 0.4, burst) + aside / (length(aside) + 0.25) * mix(1.2, 1.35, burst));
 		weight += near;
 		low = max(low, push * exp(-dot(aside, aside) * 6.0));
 	}
