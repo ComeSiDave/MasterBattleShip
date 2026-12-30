@@ -61,7 +61,7 @@ func _draw_card(card: Button, i: int) -> void:
 	if card.disabled:
 		lines[2] = "Prima, l'%s" % Campaign.EXPEDITIONS[i - 1][0]
 	for k in 3:
-		_center(card, Style.PEN, down + Vector2(302, 48 + k * 28), lines[k], 20, ink)
+		_center(card, Style.PEN, down + Vector2(302, 48 + k * 28), lines[k], 20, Color(Style.WASH, ink.a))
 
 
 func _center(card: Button, font: Font, at: Vector2, words: String, size: int, color: Color) -> void:

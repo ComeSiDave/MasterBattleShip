@@ -1,22 +1,21 @@
 extends Control
-## The compass rose is the menu: a tap spins it, and a second chart unrolls below with the entries. Tap the rose or outside to roll it up.
+## The compass rose is the menu: it sways like a needle to be noticed, and a tap tears the chart open around it, down to the entries. Tap the rose or outside to close it.
 
 const Style := preload("res://view/style.gd")
 signal opened
 
-const TIME := 0.9  # seconds to come out of the rose and unroll
+const TIME := 0.8  # seconds to tear the chart open
 const ROSE := 100.0
 const INK := 0.76  # of the rose, see print.gdshader; under the finger it is darker
-const ROLL := 44.0  # height of the part still rolled up, with its shadow; at first it is thicker
-const SWING := 6.0  # seconds between one swing of the needle and the next: it says that the rose is alive
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
+const PULLS := 3.0  # paper gives way a bit at a time
+const SWING := 5.0  # seconds between one swing of the needle and the next: it says that the rose is alive
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
 
 var rose := TextureButton.new()
 var hub := Vector2.ZERO
-var seen := false  # whether it has ever been opened: then the rose needs not call any more
+var clock := 0.0
 var veil := ColorRect.new()
 var sheet := ColorRect.new()
-var roll := ColorRect.new()
 var box := VBoxContainer.new()
 var help := Label.new()
 var entries := {}  # name -> its button
@@ -34,22 +33,16 @@ func _init() -> void:
 	veil.hide()
 	add_child(veil)
 	sheet.material = Style.paper()
-	sheet.clip_contents = true
 	sheet.hide()
 	add_child(sheet)
 	box.add_theme_constant_override("separation", 10)
 	sheet.add_child(box)
 	help.text = HELP
+	help.add_theme_font_size_override("font_size", 19)
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD
 	help.hide()
 	box.add_child(help)
 	sheet.material.set_shader_parameter("torn", true)
-	roll.material = ShaderMaterial.new()
-	roll.material.shader = preload("res://view/roll.gdshader")
-	roll.material.set_shader_parameter("chart", preload("res://assets/parchment.webp"))
-	roll.mouse_filter = MOUSE_FILTER_IGNORE
-	roll.hide()
-	add_child(roll)
 	rose.material = ShaderMaterial.new()
 	rose.material.shader = preload("res://view/print.gdshader")
 	rose.ignore_texture_size = true
@@ -80,19 +73,13 @@ func gap() -> void:
 	box.add_child(room)
 
 
-func _ready() -> void:
-	var swing := create_tween().set_loops()
-	swing.tween_interval(SWING)
-	swing.tween_callback(_swing)
-
-
-## Like a compass that feels the wind.
-func _swing() -> void:
-	if seen or tween and tween.is_running():
+## Like the needle of a compass: never quite still, and now and then it swings.
+func _process(delta: float) -> void:
+	if open or tween and tween.is_running():
 		return
-	tween = create_tween()
-	for angle in [0.16, -0.1, 0.05, 0.0]:
-		tween.tween_property(rose, "rotation", angle, 0.35).set_trans(Tween.TRANS_SINE)
+	clock += delta
+	var since := fmod(clock, SWING)
+	rose.rotation = 0.04 * sin(clock * TAU / SWING) + 0.55 * exp(-1.5 * since) * sin(since * 5.0)
 
 
 func _press() -> void:
@@ -104,30 +91,29 @@ func place(p_hub: Vector2) -> void:
 	hub = p_hub
 	rose.position = hub - rose.size / 2
 	if open:
-		_unroll(1.0)
+		_tear(1.0)
 
 
 func turn(on: bool) -> void:
 	if on == open:
 		return
 	if on:
-		seen = true
 		read(false)  # before it counts as open, or it would show at full length for a moment
 		opened.emit()
-		_unroll(0.0)
+		_tear(0.0)
 	open = on
 	veil.show()
 	sheet.show()
-	roll.show()
 	if tween:
 		tween.kill()
 	tween = create_tween().set_parallel()
 	tween.tween_property(rose, "rotation", TAU if on else 0.0, TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if on else Tween.EASE_IN)
 	tween.tween_property(veil, "modulate:a", 1.0 if on else 0.0, TIME).from(0.0 if on else 1.0)
-	tween.tween_method(_unroll, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME).set_trans(Tween.TRANS_SINE)
+	tween.tween_method(_tear, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME)
 	tween.chain().tween_callback(func():
-		for part in [veil, sheet, roll]:
-			part.visible = open)
+		clock = 0.0
+		veil.visible = open
+		sheet.visible = open)
 
 
 func show_entry(key: String, on: bool) -> void:
@@ -144,30 +130,27 @@ func read(on: bool) -> void:
 	for key in entries:
 		entries[key].visible = (key == "back") == on and not gone.has(key)
 	if open:
-		_unroll.call_deferred(1.0)
+		_tear.call_deferred(1.0)
 
 
-## The chart comes out from under the rose: first as a small roll that slides out and widens, then it comes down.
-## It holds the rose too, printed on it, and its rays start there.
-func _unroll(t: float) -> void:
+## The chart gives way around the rose, in a few pulls, down to the sheet below.
+func _tear(t: float) -> void:
 	var screen := get_viewport_rect().size
-	var wide := minf(screen.x - 28, 640 if help.visible else 420)
-	var out := smoothstep(0.0, 0.45, t)
-	var fall := smoothstep(0.25, 1.0, t)
-	var top := hub.y + lerpf(0.0, -minf(ROSE / 2 + 6.0, hub.y), smoothstep(0.0, 0.4, fall))
+	var wide := minf(screen.x - 4, 640 if help.visible else 440)
+	var top := hub.y - minf(ROSE / 2 + 8.0, hub.y)
 	var head := hub.y - top + ROSE / 2 + 16.0  # free of entries: the rose is there
-	var left := clampf(hub.x - wide / 2, 14, screen.x - 14 - wide)
-	box.position = Vector2(26, head)
-	box.size = Vector2(wide - 52, 0)
-	var full := minf(box.get_combined_minimum_size().y + head + 36, screen.y - top - ROLL / 2)
-	var now := lerpf(ROSE * 0.75, wide, out)
-	sheet.position = Vector2(lerpf(hub.x - now / 2, left, out), top)
-	sheet.size = Vector2(now, full * fall)
-	box.position.x += left - sheet.position.x
-	sheet.material.set_shader_parameter("top", hub.y - top - 62.0)
-	sheet.material.set_shader_parameter("left", hub.x - sheet.position.x - 366.0)
-	var thick := (ROLL + 16.0 * (1.0 - fall)) * lerpf(0.6, 1.0, out)
-	roll.position = Vector2(sheet.position.x - 9, top + full * fall - thick / 2)
-	roll.size = Vector2(now + 18, thick)
-	roll.material.set_shader_parameter("size", roll.size)
-	roll.material.set_shader_parameter("turned", full * fall)
+	sheet.position = Vector2(clampf(hub.x - wide / 2, 2, screen.x - 2 - wide), top)
+	box.position = Vector2(34, head)
+	box.size = Vector2(wide - 68, 0)
+	sheet.size = Vector2(wide, minf(box.get_combined_minimum_size().y + head + 36, screen.y - top - 6))
+	var from := hub - sheet.position
+	var pull := (floorf(t * PULLS) + smoothstep(0.0, 0.7, fmod(t * PULLS, 1.0))) / PULLS
+	var rip := pow(pull, 1.4) * 1.5 * sheet.size.length()
+	for entry: Control in box.get_children():  # each one shows once the tear is past it
+		var area := Rect2(box.position + entry.position, entry.size)
+		var far := maxf(from.distance_to(area.end), from.distance_to(Vector2(area.position.x, area.end.y)))
+		entry.modulate.a = 1.0 if t == 1.0 else smoothstep(far, far + 60.0, rip * 0.75)
+	sheet.material.set_shader_parameter("hub", from)
+	sheet.material.set_shader_parameter("rip", rip)
+	sheet.material.set_shader_parameter("top", from.y - 62.0)
+	sheet.material.set_shader_parameter("left", from.x - 366.0)
