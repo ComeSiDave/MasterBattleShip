@@ -3,6 +3,7 @@ shader_type canvas_item;
 
 uniform sampler2D chart : filter_linear, repeat_disable;
 uniform bool torn = false;  // a loose sheet, with worn edges
+uniform float left = 0.0;
 uniform float top = 0.0;  // where the chart starts, so that its rays meet under the compass rose
 
 const vec2 SHEET = vec2(440.0, 1000.0);
@@ -23,7 +24,7 @@ void vertex() {
 }
 
 void fragment() {
-	vec2 uv = mod(abs((at - vec2(0.0, top)) / SHEET), 2.0);
+	vec2 uv = mod(abs((at - vec2(left, top)) / SHEET), 2.0);
 	vec3 color = texture(chart, 1.0 - abs(1.0 - uv)).rgb;
 	vec2 far = at / max(UV, vec2(0.0001)) - at;
 	float rim = min(min(at.x, at.y), min(far.x, far.y)) + 16.0 * noise(at / 30.0) + 7.0 * noise(at / 9.0);

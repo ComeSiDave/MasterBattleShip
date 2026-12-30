@@ -45,6 +45,7 @@ const SLIP := 14.0  # pixels a finger can slide and still tap
 const STROKE := 0.45  # cells of the clouds between the gusts under a finger that slides
 const MAX_STROKES := 24
 const SHOW_TIME := 1.2  # seconds cells or edges take to be pointed out, in two beats
+const WAKE_SHOWN := 2.0  # seconds the arrows on the edge stay after a touch, before they fade
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
 const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a blast
@@ -70,6 +71,7 @@ var armed := false  # whether it can be struck now
 var quiet := false  # it is only to be watched: a tap leaves no mark
 var shown := ""  # what to point out, the cells or the edges, and since when
 var shown_at := -INF
+var woken_at := 0.0  # when the screen was last touched
 var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, shot cell] -> clock when this view first showed it
 var beams := {}  # [board, ray number] -> clock when this view first showed it
@@ -127,6 +129,11 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 func show_where(what: String) -> void:
 	shown = what
 	shown_at = clock
+
+
+## The screen was touched: the ways in for the radar show again for a while.
+func wake() -> void:
+	woken_at = clock
 
 
 ## Takes what the board shows as long past: a match picked up again must not explode all at once.
@@ -359,7 +366,7 @@ func _process(delta: float) -> void:
 	strokes = strokes.filter(func(s): return clock - s[1] < WAKE_TIME)
 	if flying or not strokes.is_empty() or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
-	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or foe and clock - woken_at < WAKE_SHOWN + 1.2 + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -505,17 +512,31 @@ func _draw_known(cell: PackedInt32Array) -> void:
 	draw_texture_rect(Armory.ICONS.flak, slip.grow(-cell_size * 0.02), false)
 
 
-## A ship was heard in this column or row: the whole of it is washed, in red if it is the enemy who knows.
+## A ship was heard in this column or row: it is hatched with the pen, in red if it is the enemy who knows, and the horn
+## that heard it stands at both ends.
 func _draw_line(line: Dictionary) -> void:
-	var along := Vector2(0, 1) if line.axis == 0 else Vector2(1, 0)
+	var along := Vector2.DOWN if line.axis == 0 else Vector2.RIGHT
+	var across := Vector2.RIGHT if line.axis == 0 else Vector2.DOWN
 	var last: int = board.dims[1 - line.axis]
-	var band := _rect(Vector2i(line.at, 0) if line.axis == 0 else Vector2i(0, line.at))
-	band.size += along * cell_size * (last - 1)
-	var ink: Color = INK if foe else Style.RED
-	draw_rect(band, Color(CREAM, 0.4) if foe else Color(ink, 0.2))
-	draw_rect(band.grow(-1), Color(ink, 0.75), false, 2.0)
+	var start := _rect(Vector2i(line.at, 0) if line.axis == 0 else Vector2i(0, line.at)).position
+	var ink := Color(INK if foe else Style.RED, 0.62)
+	var step := cell_size * 0.2
+	var count := int(last * cell_size / step)
+	for i in count:
+		var shiver := sin(i * 2.7 + line.at) * 0.5 + sin(i * 1.3) * 0.5
+		if fposmod(i * 7.0 + line.at * 3.0, 11.0) < 1.0:
+			continue  # the pen skips
+		var foot := start + along * (i + 0.2 + 0.25 * shiver) * step + across * cell_size * (0.90 + 0.05 * shiver)
+		var head := foot + along * step * 1.7 - across * cell_size * (0.76 + 0.09 * sin(i * 4.1))
+		var limit := last * cell_size - (head - start).dot(along)
+		if limit < 0.0:
+			head = head.lerp(foot, -limit / (step * 1.7))
+		var belly := (foot + head) / 2 + along * (0.6 + shiver)
+		var thin := maxf(0.7, cell_size * 0.026)
+		draw_polyline_colors(PackedVector2Array([foot, belly, head]), PackedColorArray([Color(ink, 0.25), ink, Color(ink, 0.35)]), thin * (1.2 + 0.3 * shiver), true)
 	for end in [-1, last]:
-		_draw_pointer(Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at), along if end < 0 else -along, ink)
+		var cell := Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at)
+		draw_texture_rect(Armory.ICONS.listener, _rect(cell).grow(-cell_size * 0.08), false, Color.WHITE if foe else Color(1.0, 0.55, 0.45))
 
 
 ## Brackets that close on the cell under the finger and stay until it lifts: only then the shot goes, and sliding away calls it off.
@@ -535,6 +556,12 @@ func _beat(what: String) -> float:
 ## A small arrow in pen on every free cell of the edge, pointing at the sky: the radar goes in there.
 func _draw_ways_in() -> void:
 	var beat := _beat("edges")
+	var flash := _beat("cells")
+	if flash > 0.0:
+		draw_rect(Rect2(Vector2.ONE * cell_size, Vector2(board.dims[0], board.dims[1]) * cell_size), Color(CREAM, 0.4 * flash))
+	var seen := maxf(beat, 1.0 - smoothstep(WAKE_SHOWN, WAKE_SHOWN + 1.2, clock - woken_at))
+	if seen <= 0.0:
+		return
 	var taken := {}
 	for ray in rays:
 		taken[ray["in"]] = true
@@ -553,10 +580,8 @@ func _draw_ways_in() -> void:
 				var tip := _rect(cell).get_center() + out * cell_size * (0.04 - 0.1 * beat)
 				var arm := cell_size * (0.17 + 0.05 * beat)
 				var bend := 0.8 * sin(i * 2.3 + side + axis)  # no two are alike
-				draw_polyline(PackedVector2Array([tip + (out + out.orthogonal()) * arm + out * bend, tip, tip + (out - out.orthogonal()) * arm]), Color(INK, lerpf(0.6, 1.0, beat)), maxf(1.4, cell_size * (0.045 + 0.03 * beat)), true)
-	beat = _beat("cells")
-	if beat > 0.0:
-		draw_rect(Rect2(Vector2.ONE * cell_size, Vector2(board.dims[0], board.dims[1]) * cell_size), Color(CREAM, 0.4 * beat))
+				draw_polyline(PackedVector2Array([tip + (out + out.orthogonal()) * arm + out * bend, tip, tip + (out - out.orthogonal()) * arm]), Color(INK, lerpf(0.6 * seen, 1.0, beat)), maxf(1.4, cell_size * (0.045 + 0.03 * beat)), true)
+
 
 
 ## White corners around the last missile.

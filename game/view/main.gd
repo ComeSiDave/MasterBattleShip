@@ -227,7 +227,7 @@ func _name_entries() -> void:
 	menu.show_entry("campaign", level < 0)
 	menu.show_entry("restart", phase == Phase.PLACE or phase == Phase.PLAY)  # once it is over, the button below goes on
 	if not sure:
-		menu.entries.restart.text = "Ricomincia la partita" if level < 0 else "Ricomincia il livello"
+		menu.entries.restart.text = "Arrenditi"
 		menu.entries.restart.remove_theme_color_override("font_color")
 
 
@@ -241,6 +241,11 @@ func _say(text: String) -> void:
 	if m and phase == Phase.PLAY and players[1].ai and _low(0) != "":
 		text += "\n" + _low(0)
 	status.text = "\n".join(Array(text.split("\n", false)).map(func(line): return "[color=#%s]%s[/color]" % [Style.RED.to_html(false), line] if line.begins_with("Nemico:") or line.begins_with("Ti ") else line))
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		target_view.wake()
 
 
 ## Picks the campaign up from where the save left it.
@@ -398,6 +403,7 @@ func _on_ready() -> void:
 		_keep()
 		note = ""
 		_say("")
+		target_view.wake()
 		_refresh()
 
 
@@ -471,7 +477,8 @@ func _fire(move: Dictionary) -> String:
 	leak = "Scoperta una tua linea" if players[1].ai and not who.ai and not e.get("lines", []).is_empty() else ""
 	var text := _mine(e) if players[1].ai and not who.ai else "%s: %s" % [who.name, _theirs(e)]
 	if who.ai and not e.get("lines", []).is_empty():
-		text += "\nNemico: linea scoperta"
+		if not note.ends_with("!"):  # a ship just shot down matters more
+			note = "Sentita una nave nella fila tratteggiata"
 	return text
 
 

@@ -4,13 +4,13 @@ extends Control
 const Style := preload("res://view/style.gd")
 signal opened
 
-const TIME := 0.55  # seconds to unroll
+const TIME := 0.9  # seconds to come out of the rose and unroll
 const InkBox := preload("res://view/ink_box.gd")
 const ROSE := 94.0
 const DISC := 53.0  # radius of the raised patch it lies on
 const ROLL := 44.0  # height of the part still rolled up, with its shadow; at first it is thicker
 const SWING := 6.0  # seconds between one swing of the needle and the next: it says that the rose is alive
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
 
 var disc := Control.new()  # stays still while the rose turns, so that the light does not
 var rose := TextureButton.new()
@@ -130,20 +130,21 @@ func place(p_hub: Vector2) -> void:
 func turn(on: bool) -> void:
 	if on == open:
 		return
-	open = on
 	if on:
 		seen = true
-		read(false)
+		read(false)  # before it counts as open, or it would show at full length for a moment
 		opened.emit()
+		_unroll(0.0)
+	open = on
 	veil.show()
 	sheet.show()
 	roll.show()
 	if tween:
 		tween.kill()
 	tween = create_tween().set_parallel()
-	tween.tween_property(rose, "rotation", TAU if on else 0.0, TIME * 1.3).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
+	tween.tween_property(rose, "rotation", TAU if on else 0.0, TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if on else Tween.EASE_IN)
 	tween.tween_property(veil, "modulate:a", 1.0 if on else 0.0, TIME).from(0.0 if on else 1.0)
-	tween.tween_method(_unroll, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if on else Tween.EASE_IN)
+	tween.tween_method(_unroll, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME).set_trans(Tween.TRANS_SINE)
 	tween.chain().tween_callback(func():
 		for part in [veil, sheet, roll]:
 			part.visible = open)
@@ -166,17 +167,27 @@ func read(on: bool) -> void:
 		_unroll.call_deferred(1.0)
 
 
+## The chart comes out from under the rose: first as a small roll that slides out and widens, then it comes down.
+## Its rays start where the rose is.
 func _unroll(t: float) -> void:
 	var screen := get_viewport_rect().size
 	var wide := minf(screen.x - 28, 640 if help.visible else 420)
-	var top := hub.y + DISC + 10
-	box.position = Vector2(26, 24)
+	var out := smoothstep(0.0, 0.45, t)
+	var fall := smoothstep(0.25, 1.0, t)
+	var top := hub.y + lerpf(0.0, -10.0, out)
+	var head := DISC + 26.0  # free of entries: the rose lies on it
+	var left := clampf(hub.x - wide / 2, 14, screen.x - 14 - wide)
+	box.position = Vector2(26, head)
 	box.size = Vector2(wide - 52, 0)
-	var full := minf(box.get_combined_minimum_size().y + 60, screen.y - top - ROLL / 2)
-	sheet.position = Vector2(clampf(hub.x - wide / 2, 14, screen.x - 14 - wide), top)
-	sheet.size = Vector2(wide, full * t)
-	var thick := ROLL + 18.0 * (1.0 - t)
-	roll.position = Vector2(sheet.position.x - 9, top + full * t - thick / 2)
-	roll.size = Vector2(wide + 18, thick)
+	var full := minf(box.get_combined_minimum_size().y + head + 36, screen.y - top - ROLL / 2)
+	var now := lerpf(DISC * 1.5, wide, out)
+	sheet.position = Vector2(lerpf(hub.x - now / 2, left, out), top)
+	sheet.size = Vector2(now, full * fall)
+	box.position.x += left - sheet.position.x
+	sheet.material.set_shader_parameter("top", hub.y - top - 62.0)
+	sheet.material.set_shader_parameter("left", hub.x - sheet.position.x - 366.0)
+	var thick := (ROLL + 16.0 * (1.0 - fall)) * lerpf(0.6, 1.0, out)
+	roll.position = Vector2(sheet.position.x - 9, top + full * fall - thick / 2)
+	roll.size = Vector2(now + 18, thick)
 	roll.material.set_shader_parameter("size", roll.size)
-	roll.material.set_shader_parameter("turned", full * t)
+	roll.material.set_shader_parameter("turned", full * fall)

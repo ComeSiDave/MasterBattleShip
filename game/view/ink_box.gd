@@ -3,12 +3,12 @@ extends StyleBox
 ## Raised: a patch of thick skin cut by hand and laid on the chart, lit from the top left like everything else.
 
 enum { RAISED, MAIN, SUNK, HELD, OFF, FLAT }
-## [thickness, how far it sits above its place, shadow, face]
+## [thickness, how far it sits above its place, shadow, how much paler than the chart below]
 const LOOK := {
-	RAISED: [2.5, 0.0, 1.0, Color("ebd7a6")],
-	MAIN: [4.0, 0.0, 1.3, Color("f0ddac")],
-	SUNK: [0.5, -2.0, 0.2, Color("dcc48e")],
-	HELD: [3.5, 2.0, 1.6, Color("f3e4ba")],
+	RAISED: [2.5, 0.0, 1.0, 0.13],
+	MAIN: [4.0, 0.0, 1.3, 0.18],
+	SUNK: [0.5, -2.0, 0.2, 0.0],
+	HELD: [3.5, 2.0, 1.6, 0.24],
 }
 const EDGE := Color("a67c45")
 const SHINE := Color("fff3cf")
@@ -47,8 +47,8 @@ static func _cut(rect: Rect2) -> PackedVector2Array:
 		var a: Vector2 = corners[side]
 		var b: Vector2 = corners[(side + 1) % 4]
 		var out := (b - a).normalized().orthogonal()
-		for i in 8:
-			points.append(a.lerp(b, i / 8.0) + out * (0.8 * sin(i * 2.7 + side * 1.9 + rect.size.x) if i > 0 else -1.0))
+		for i in 14:
+			points.append(a.lerp(b, i / 14.0) + out * (0.9 * sin(i * 2.7 + side * 1.9 + rect.size.x) + 0.6 * sin(i * 5.1 + rect.size.y + side) if i > 0 else -1.4))
 	return points
 
 
@@ -65,18 +65,38 @@ static func patch(item: RID, shape: PackedVector2Array, look: int, line := Packe
 	var up := Vector2(-0.5, -1.0) * lift
 	_fill(item, _moved(shape, Vector2(thick * 0.6, thick)), EDGE)
 	var face := _moved(shape, up)
-	_fill(item, face, LOOK[look][3])
+	# The very skin of the chart, stains and rays included: a smooth face looks glued on.
 	var uvs := PackedVector2Array()
+	var piece := Vector2(fposmod(shape[0].x * 1.7 + shape.size(), 97.0), fposmod(_width(shape) * 3.1, 600.0) + 90.0)
 	for p in face:
-		uvs.append(p / Vector2(440, 1000) + Vector2(0.1, 0.1))
-	rs.canvas_item_add_polygon(item, face, PackedColorArray([Color(1, 1, 1, 0.3)]), uvs, SKIN.get_rid())
+		uvs.append(((p + piece) / Vector2(440, 1000)).clamp(Vector2.ZERO, Vector2.ONE))
+	rs.canvas_item_add_polygon(item, face, PackedColorArray([Color.WHITE]), uvs, SKIN.get_rid())
+	_fill(item, face, Color(SHINE, LOOK[look][3]))
+	for k in 5:  # browned towards the edge, like the chart
+		_rim(item, face, 1.0 + 2.0 * k, Color(0.41, 0.25, 0.13, 0.17 - 0.03 * k))
 	for i in face.size():
 		var a := face[i]
 		var b := face[(i + 1) % face.size()]
 		var out := (b - a).normalized().orthogonal()
 		var light := out.dot(Vector2(-0.62, -0.78))
-		rs.canvas_item_add_line(item, a, b, Color(SHINE, 0.95) if light > 0.2 else Color(INK, 0.5), 1.3 if light > 0.2 else 0.8, true)
+		rs.canvas_item_add_line(item, a, b, Color(SHINE, 0.75) if light > 0.2 else Color(INK, 0.55), 1.2 if light > 0.2 else 0.8, true)
 	_ink(item, _moved(line, up), CHOSEN if look == HELD else INK, 2.5 if look == HELD else 1.0)
+
+
+static func _width(points: PackedVector2Array) -> float:
+	var box := Rect2(points[0], Vector2.ZERO)
+	for p in points:
+		box = box.expand(p)
+	return box.size.x
+
+
+## A soft line just inside the edge.
+static func _rim(item: RID, points: PackedVector2Array, depth: float, color: Color) -> void:
+	var inner := PackedVector2Array()
+	for i in points.size():
+		var way := points[(i + 1) % points.size()] - points[i - 1]
+		inner.append(points[i] - way.normalized().orthogonal() * (depth + 1.2 * sin(i * 1.9)))
+	_ink(item, inner, color, 2.6)
 
 
 static func _moved(points: PackedVector2Array, by: Vector2) -> PackedVector2Array:
