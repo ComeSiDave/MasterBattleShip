@@ -809,6 +809,8 @@ func _headline(v: int) -> String:
 	if m.sides[v].rays.is_empty():
 		untried.append("bordo: radar")
 	var hint := " · ".join(untried)
+	if note in Armory.HINT.values():  # it already says how
+		return note
 	if note == "" or hint == "":
 		return note + hint
 	return note + " · " + hint if note.length() + hint.length() < 38 else note

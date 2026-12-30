@@ -366,9 +366,11 @@ func _process(delta: float) -> void:
 	strokes = strokes.filter(func(s): return clock - s[1] < WAKE_TIME)
 	if flying or not strokes.is_empty() or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
-	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if falling or flying or clock - touched_at < TOUCH_TIME + delta or shown != "" or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
+	if clock - shown_at >= SHOW_TIME:
+		shown = ""  # after asking for one more picture, without the marks
 
 
 ## The textures of a ship, one per pose.
