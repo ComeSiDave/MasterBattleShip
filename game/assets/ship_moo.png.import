@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bjyct4kh5xoe5"
-path="res://.godot/imported/ship_moo_0.png-96ccf4a715f5e6ca3991366e0b45abaa.ctex"
+uid="uid://bvsvonmy4mn5p"
+path="res://.godot/imported/ship_moo.png-674ede629d7c85117efd9f4cd478944f.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ship_moo_0.png"
-dest_files=["res://.godot/imported/ship_moo_0.png-96ccf4a715f5e6ca3991366e0b45abaa.ctex"]
+source_file="res://assets/ship_moo.png"
+dest_files=["res://.godot/imported/ship_moo.png-674ede629d7c85117efd9f4cd478944f.ctex"]
 
 [params]
 

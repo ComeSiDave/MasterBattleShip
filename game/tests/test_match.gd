@@ -381,3 +381,13 @@ func test_every_weapon_survives_the_log() -> void:
 	expect(m.sides.any(func(s): return not s.lines.is_empty()), "someone was heard")
 	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
 	expect(_snapshot(back) == _snapshot(m), "salvos and defences survive the log")
+
+
+func test_a_match_with_balloons_replays_the_same() -> void:
+	var r: Resource = RULES.sized(6, 6)
+	var m := Match.new(r, 5)
+	m.place_random(0)
+	m.place_random(1)
+	for i in 12:
+		m.fire_radar(PackedInt32Array([i % 6, 0]), PackedInt32Array([0, 1]))
+	expect(Match.replay(r, 5, m.commands).sides[0].rays == m.sides[0].rays, "the balloons throw the rays the same way")

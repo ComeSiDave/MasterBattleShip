@@ -406,10 +406,7 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 func _on_place(cell: PackedInt32Array) -> void:
 	if phase != Phase.PLACE or m.fleet_ready(placing):
 		return
-	var way: Array = ORIENTATIONS[orientation]
-	if m.sides[placing].fleet[m.sides[placing].board.ships.size()] == 1:
-		way = ORIENTATIONS[randi_range(2, 3)]  # a balloon leans one way or the other, as it likes
-	if not m.place_ship(placing, cell, PackedInt32Array(way)):
+	if not m.place_ship(placing, cell, PackedInt32Array(ORIENTATIONS[orientation])):
 		_say("Non c'entra o tocca un'altra nave.")
 		feel.play("no")
 		return
@@ -760,7 +757,7 @@ func _refresh() -> void:
 		rotate_button.text = "Gira"
 		rotate_button.visible = placed < fleet.size() and fleet[placed] > 1
 		ready_button.disabled = placed < fleet.size()
-		_say("Mongolfiera: tocca dove metterla. Devia il radar." if placed < fleet.size() and fleet[placed] == 1 else "Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
+		_say("Mongolfiera: tocca dove metterla. Il radar ci rimbalza di lato." if placed < fleet.size() and fleet[placed] == 1 else "Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
 		own_view.queue_redraw()
 		return
 	var v := _viewer()

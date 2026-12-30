@@ -52,7 +52,7 @@ const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a bl
 const POSES: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(1, 1), Vector2(1, -1)]
 ## Ship art by length, one texture per pose. The second look is for ships that carry no missiles.
 const SHIPS := {
-	1: [[preload("res://assets/ship_moo_0.png"), preload("res://assets/ship_moo_1.png"), preload("res://assets/ship_moo_2.png"), preload("res://assets/ship_moo_3.png")]],
+	1: [[preload("res://assets/ship_moo.png")]],  # round: one pose
 	2: [[preload("res://assets/ship_bal_0.png"), preload("res://assets/ship_bal_1.png"), preload("res://assets/ship_bal_2.png"), preload("res://assets/ship_bal_3.png")]],
 	3: [[preload("res://assets/ship_man_0.png"), preload("res://assets/ship_man_1.png"), preload("res://assets/ship_man_2.png"), preload("res://assets/ship_man_3.png")],
 		[preload("res://assets/ship_wha_0.png"), preload("res://assets/ship_wha_1.png"), preload("res://assets/ship_wha_2.png"), preload("res://assets/ship_wha_3.png")]],
@@ -384,7 +384,7 @@ static func art(length: int, weapon: String) -> Array:
 ## Where and how to draw a ship: {texture, size, middle, angle}.
 func _pose(ship) -> Dictionary:
 	var n: int = ship.cells.size()
-	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2(1, ship.mirror)
+	var step := Vector2(ship.cells[1][0] - ship.cells[0][0], ship.cells[1][1] - ship.cells[0][1]) if n > 1 else Vector2.RIGHT
 	return {
 		"texture": art(n, weapons[board.ships.find(ship)])[maxi(0, POSES.find(step))],
 		"size": Vector2(n * step.length(), SPRITE) * cell_size,
@@ -502,7 +502,7 @@ func _draw_tag(ship, weapon: String, text: String) -> void:
 	var area := Vector2(side * 1.15 + words + (cell_size * 0.12 if text != "" else 0.0), side)
 	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
 	if ship.cells.size() == 1:
-		c.y += cell_size * 0.75  # it would hide which way a balloon leans
+		c.y += cell_size * 0.75  # it would hide a balloon altogether
 	var slip := Rect2(c - area / 2, area)
 	draw_rect(slip, CREAM)
 	draw_rect(slip, INK, false, 1.0)

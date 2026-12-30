@@ -5,12 +5,14 @@ const Style := preload("res://view/style.gd")
 signal opened
 
 const TIME := 0.9  # seconds to come out of the rose and unroll
-const InkBox := preload("res://view/ink_box.gd")
 const ROSE := 94.0
-const DISC := 53.0  # radius of the raised patch it lies on
+const DISC := 54.0  # radius of the raised patch it lies on, see design/bozze/targhette.py
+const SKIN := preload("res://assets/parchment.webp")
+const DISC_RAISED := preload("res://assets/plaque_round_main.png")
+const DISC_SUNK := preload("res://assets/plaque_round_sunk.png")
 const ROLL := 44.0  # height of the part still rolled up, with its shadow; at first it is thicker
 const SWING := 6.0  # seconds between one swing of the needle and the next: it says that the rose is alive
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
 
 var disc := Control.new()  # stays still while the rose turns, so that the light does not
 var rose := TextureButton.new()
@@ -105,15 +107,16 @@ func _press() -> void:
 
 
 func _draw_disc() -> void:
-	var edge := PackedVector2Array()
 	var down := Vector2(0.5, 1.5) if rose.button_pressed else Vector2.ZERO
-	for i in 72:
-		var way := Vector2.from_angle(TAU * i / 72.0)
-		edge.append(down + way * (DISC + 0.8 * sin(i * 1.3) + 0.7 * sin(i * 2.9)))
-	InkBox.patch(disc.get_canvas_item(), edge, InkBox.SUNK if rose.button_pressed else InkBox.MAIN, true)
-	for i in 72:
-		var way := Vector2.from_angle(TAU * i / 72.0)
-		disc.draw_line(down + way * (DISC - 3.5), down + way * (DISC - (7.5 if i % 6 == 0 else 5.5)), Color(Style.INK, 0.7), 0.8, true)
+	var edge := PackedVector2Array()
+	var uvs := PackedVector2Array()
+	for i in 72:  # a round of the same skin hides what is below
+		edge.append(down + Vector2.from_angle(TAU * i / 72.0) * DISC)
+		uvs.append((edge[i] + Vector2(140, 300)) / Vector2(440, 1000))
+	disc.draw_polygon(edge, [Color.WHITE], uvs, SKIN)
+	var plaque := DISC_SUNK if rose.button_pressed else DISC_RAISED
+	var side := plaque.get_size() / Style.InkBox.SCALE
+	disc.draw_texture_rect(plaque, Rect2(down - side / 2, side), false, Color(Style.INK, 0.92))
 
 
 ## Where the rose lies on the chart: its middle.

@@ -12,6 +12,7 @@ const ROUNDS := 5
 const ENOUGH := 300
 const CHASE := 1.5  # how much a cell beside an open hit is worth, against its odds alone
 const KEEP := 4
+const BALLOON := -1  # the direction of a ship of one cell: it throws a ray left or right by chance
 const TRAPPED := -1  # the answer of a lookout ray that never leaves
 const LOOKS := 12  # cells weighed for a lookout
 const STRICT := 2.5  # how unlikely a fleet becomes for each clue it fails to explain
@@ -38,6 +39,7 @@ var id := {}  # cell -> number
 var hop := PackedInt32Array()  # [cell * headings + heading] -> next cell, or -1 off the board
 var turned := []  # [ship direction][heading] -> heading after the hull
 var placements := {}  # length -> [{cells, halo: cells plus neighbours, step}]
+var met := 0  # balloons on the way of the last ray traced
 var fleets := []  # the walkers: {ships: placement per fleet slot, at: cell -> slot + 1 or 0}
 
 
@@ -91,9 +93,9 @@ func observe(e: Dictionary) -> void:
 		if c != e.get("cell") and _is_unknown(c):
 			empty[c] = true
 	if e.has("cell"):
-		observe_missile(e.cell, e.result, e.get("mirror", 1))
+		observe_missile(e.cell, e.result)
 	if e.has("more"):
-		observe_missile(e.more.cell, e.more.result, e.more.get("mirror", 1))
+		observe_missile(e.more.cell, e.more.result)
 	if e.has("exit"):
 		observe_ray(e.start, e.dir, e.exit, e.exit_dir, e.echo)
 
@@ -103,8 +105,7 @@ func overhear(e: Dictionary) -> void:
 	lines.append_array(e.get("lines", []))
 
 
-## `mirror`: which way a sunk balloon leaned.
-func observe_missile(cell: PackedInt32Array, result: String, mirror := 1) -> void:
+func observe_missile(cell: PackedInt32Array, result: String) -> void:
 	if result == "parried":
 		sure[cell] = true
 		return
@@ -141,7 +142,7 @@ func observe_missile(cell: PackedInt32Array, result: String, mirror := 1) -> voi
 			if a[i] != b[i]:
 				return a[i] < b[i]
 		return false)
-	var step: PackedInt32Array = _add(wreck[1], _scale(wreck[0], -1)) if wreck.size() > 1 else Board.directions(dims.size(), 1)[0 if mirror == 1 else 1]
+	var step: PackedInt32Array = _add(wreck[1], _scale(wreck[0], -1)) if wreck.size() > 1 else _scale(cell, 0)
 	sunk_ships.append({"start": wreck[0], "step": step, "length": wreck.size()})
 
 
@@ -190,9 +191,7 @@ func _build_tables() -> void:
 		if not placements.has(length):
 			placements[length] = []
 			for start in cells:
-				for s in steps.size():
-					if length == 1 and not Board.leans(steps[s]):
-						continue
+				for s in steps.size() if length > 1 else 1:
 					if _in_bounds(_add(start, _scale(steps[s], length - 1))):
 						placements[length].append(_placement(start, s, length))
 
@@ -207,7 +206,7 @@ func _placement(start: PackedInt32Array, s: int, length: int) -> Dictionary:
 		for o in offsets:
 			if id.has(_add(c, o)):
 				halo[id[_add(c, o)]] = true
-	return {"cells": body, "halo": PackedInt32Array(halo.keys()), "step": s}
+	return {"cells": body, "halo": PackedInt32Array(halo.keys()), "step": s if length > 1 else BALLOON}
 
 
 ## Walks through whole fleets, preferring those that explain every hit, miss and ray, and fires at the
@@ -364,7 +363,7 @@ func _unexplained(f: Dictionary, hits: Dictionary, clues: Array) -> int:
 		if not f.ships.any(func(p): return Array(p.cells).any(func(c): return cells[c][l.axis] == l.at)):
 			wrong += 1
 	for clue in clues:
-		if _trace(f.at, f.ships, clue[0], clue[1], clue[3]) != clue[2]:
+		if not _explains(f, clue):
 			wrong += 1
 			# Half way there if a hull lies where the ray points. Only fleets still wrong are ranked by
 			# this, so the ones that explain everything keep their true odds.
@@ -387,15 +386,31 @@ func _answer(exit: int, heading: int, echo: int) -> int:
 	return (exit * 16 + heading) * 1024 + mini(echo, 1023)
 
 
-func _trace(at: PackedInt32Array, ships: Array, cell: int, heading: int, flying: Dictionary) -> int:
+## True if the ray of a clue could have done that through this fleet: whichever way the first two balloons threw it.
+func _explains(f: Dictionary, clue: Array) -> bool:
+	for luck in 4:
+		if _trace(f.at, f.ships, clue[0], clue[1], clue[3], luck | rng.randi() << 2) == clue[2]:
+			return true
+		if met <= luck / 2:
+			return false  # no other way it could have gone
+	return false
+
+
+## `luck`: a bit for each balloon met.
+func _trace(at: PackedInt32Array, ships: Array, cell: int, heading: int, flying: Dictionary, luck: int) -> int:
+	met = 0
 	var headings := dims.size() * 2
 	var first := cell
 	var h := heading
 	for i in Board.MAX_RAY_STEPS:
-		if at[cell] != 0:
-			h = turned[ships[at[cell] - 1].step][h]
-		elif flying.has(cell):
-			h = turned[flying[cell]][h]
+		if at[cell] != 0 or flying.has(cell):
+			var step: int = ships[at[cell] - 1].step if at[cell] != 0 else flying[cell]
+			if step == BALLOON:
+				h = (h / 2 + 1) % dims.size() * 2 + (luck & 1)
+				luck >>= 1
+				met += 1
+			else:
+				h = turned[step][h]
 		var next := hop[cell * headings + h]
 		if next < 0:
 			return _answer(cell, h, i + 2 if cell == first and h == heading ^ 1 else 0)
@@ -416,7 +431,7 @@ func _best_line(seen: Array) -> Dictionary:
 				continue  # not on the edge this heading enters from
 			var answers := {}
 			for s in sample:
-				var a := _trace(s[0], s[1], c, h, {})
+				var a := _trace(s[0], s[1], c, h, {}, rng.randi())
 				answers[a] = answers.get(a, 0) + 1
 			var bits := _bits(answers, sample.size())
 			if bits > best.bits:
@@ -457,7 +472,7 @@ func _best_look(seen: Array, counts: PackedInt32Array) -> Dictionary:
 				continue
 			var answers := {}
 			for s in sample:
-				var a := -2 if s[0][c] != 0 else _trace(s[0], s[1], c, h, {})  # -2: a hit, no ray
+				var a := -2 if s[0][c] != 0 else _trace(s[0], s[1], c, h, {}, rng.randi())  # -2: a hit, no ray
 				answers[a] = answers.get(a, 0) + 1
 			var worth: float = _bits(answers, sample.size()) + 2.0 * answers.get(-2, 0) / sample.size()
 			if best.is_empty() or worth > best.worth:

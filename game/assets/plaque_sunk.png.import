@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dbrr4xg3lctw8"
-path="res://.godot/imported/ship_moo_2.png-e6fa3847741df12cc85a0e1e0eef749e.ctex"
+uid="uid://dkrluiowqhms8"
+path="res://.godot/imported/plaque_sunk.png-c0c10b52b4f6725c0475bbef156705d2.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/ship_moo_2.png"
-dest_files=["res://.godot/imported/ship_moo_2.png-e6fa3847741df12cc85a0e1e0eef749e.ctex"]
+source_file="res://assets/plaque_sunk.png"
+dest_files=["res://.godot/imported/plaque_sunk.png-c0c10b52b4f6725c0475bbef156705d2.ctex"]
 
 [params]
 

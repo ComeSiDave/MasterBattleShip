@@ -44,9 +44,9 @@ func test_ray_crosses_empty_board() -> void:
 
 
 func test_ray_reflects_on_diagonal_ship() -> void:
-	# The user's example: radar from the bottom of column B, one-cell "/" ship at B5.
+	# The user's example: radar from the bottom of column B, a "/" ship at B5.
 	var b := _board()
-	b.place_ship(PackedInt32Array([1, 4]), PackedInt32Array([1, -1]), 1)
+	b.place_ship(PackedInt32Array([1, 4]), PackedInt32Array([1, -1]), 2)
 	var t := b.trace_ray(PackedInt32Array([1, 9]), UP)
 	expect(t.exit == PackedInt32Array([9, 4]), "exits on row 5, right side")
 	expect(t.exit_dir == PackedInt32Array([1, 0]), "leaves moving right")
@@ -64,8 +64,8 @@ func test_ray_bounces_back_on_straight_ship() -> void:
 func test_ray_multiple_reflections() -> void:
 	# "\" at B5 sends the upward ray left... use "/" at B5 then "\" at F5: up -> right -> down.
 	var b := _board()
-	b.place_ship(PackedInt32Array([1, 4]), PackedInt32Array([1, -1]), 1)
-	b.place_ship(PackedInt32Array([5, 4]), PackedInt32Array([1, 1]), 1)
+	b.place_ship(PackedInt32Array([1, 4]), PackedInt32Array([1, -1]), 2)
+	b.place_ship(PackedInt32Array([5, 4]), PackedInt32Array([1, 1]), 2)
 	var t := b.trace_ray(PackedInt32Array([1, 9]), UP)
 	expect(t.exit == PackedInt32Array([5, 9]), "exits at the bottom of column F")
 	expect(t.echo == 0, "no echo if it does not come home")
@@ -74,7 +74,7 @@ func test_ray_multiple_reflections() -> void:
 func test_ray_in_3d() -> void:
 	# Same rule in 3D: a mirror in plane (x, z) turns a ray moving along x into z.
 	var b := Board.new(PackedInt32Array([6, 6, 6]))
-	b.place_ship(PackedInt32Array([3, 2, 2]), PackedInt32Array([1, 0, 1]), 1)
+	b.place_ship(PackedInt32Array([3, 2, 2]), PackedInt32Array([1, 0, 1]), 2)
 	var t := b.trace_ray(PackedInt32Array([0, 2, 2]), PackedInt32Array([1, 0, 0]))
 	expect(t.exit == PackedInt32Array([3, 2, 5]), "turned from x to +z")
 	var back := b.trace_ray(PackedInt32Array([3, 0, 2]), PackedInt32Array([0, 1, 0]))
@@ -107,14 +107,15 @@ func test_ray_from_inside_can_be_trapped() -> void:
 	expect(c[1] == 4 or c[0] == 4, "the AI looks for the ships that trapped it, not elsewhere: %s" % [c])
 
 
-func test_a_balloon_is_a_mirror_from_every_side() -> void:
-	for lean in [1, -1]:
-		var b := Board.new(PackedInt32Array([5, 5]))
-		expect(not b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, 0]), 1), "it has to lean")
-		expect(b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, lean]), 1), "one cell, leaning %d" % lean)
-		for way in [[0, 1], [0, -1], [1, 0], [-1, 0]]:
-			var dir := PackedInt32Array(way)
-			var start := PackedInt32Array([2 - 2 * way[0], 2 - 2 * way[1]])
-			var out: Dictionary = b.trace_ray(start, dir)
-			expect(out.exit_dir == PackedInt32Array([way[1] * lean, way[0] * lean]) and out.echo == 0, "from %s it turns aside, got %s" % [way, out.exit_dir])
-		expect(b.fire_missile(PackedInt32Array([2, 2])) == "sunk", "one hit is enough")
+func test_a_balloon_throws_a_ray_left_or_right() -> void:
+	var b := Board.new(PackedInt32Array([5, 5]))
+	b.luck.seed = 1
+	expect(b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, 0]), 1), "one cell")
+	for way in [[0, 1], [0, -1], [1, 0], [-1, 0]]:
+		var sides := {}
+		for i in 40:
+			var out: Dictionary = b.trace_ray(PackedInt32Array([2 - 2 * way[0], 2 - 2 * way[1]]), PackedInt32Array(way))
+			expect(out.exit_dir[0] * way[0] + out.exit_dir[1] * way[1] == 0 and out.echo == 0, "always aside")
+			sides[out.exit_dir] = true
+		expect(sides.size() == 2, "both ways, from %s" % [way])
+	expect(b.fire_missile(PackedInt32Array([2, 2])) == "sunk", "one hit is enough")

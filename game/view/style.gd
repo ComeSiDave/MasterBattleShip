@@ -37,7 +37,7 @@ static func held(button: Button) -> void:
 		button.add_theme_stylebox_override(state, InkBox.new(InkBox.HELD))
 
 
-## Everything is written with the pen; what can be touched is drawn in relief, see InkBox.
+## Everything is written with the pen; what can be touched is an engraved plate, see InkBox.
 static func theme() -> Theme:
 	var t := Theme.new()
 	t.default_font = PEN
