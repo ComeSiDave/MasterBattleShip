@@ -61,19 +61,19 @@ func _write(c: Vector2, text: String, size: int, color: Color) -> void:
 	draw_string(Style.TYPE, c + Vector2(-words / 2, size * 0.34), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, color)
 
 
-## The skies already won are struck out, the one being played is ringed in red.
+## The skies already won are struck out, the one being played is ringed.
 func _draw_skies(c: Vector2) -> void:
 	var step := minf(27.0, 108.0 / skies)
 	for i in skies:
 		var at := c + Vector2((i - (skies - 1) / 2.0) * step, 0)
 		var here := i + 1 == now
-		_write(at, ROMAN[i], 13, Style.RED if here else Color(Style.INK, 0.85 if i + 1 < now else 0.7))
-		var half: float = 4.0 + 2.0 * ROMAN[i].length()
+		_write(at, ROMAN[i], 15, Style.CHOSEN if here else Color(Style.INK, 0.85 if i + 1 < now else 0.7))
+		var half: float = 4.0 + 2.3 * ROMAN[i].length()
 		if here:
 			var ring := PackedVector2Array()
 			for k in 27:  # drawn in one go: the ends do not quite meet
 				var turn := -0.9 - k * TAU / 25.0
 				ring.append(at + Vector2(cos(turn) * (half + 4.5), sin(turn) * 9.0) * (1.0 + 0.004 * k + 0.03 * sin(k * 1.7)))
-			draw_polyline(ring, Style.RED, 1.5, true)
+			draw_polyline(ring, Style.CHOSEN, 1.5, true)
 		elif i + 1 < now:
 			draw_polyline(PackedVector2Array([at + Vector2(-half - 2, 5), at + Vector2(0, -0.6), at + Vector2(half + 3, -6)]), Style.INK, 1.3, true)

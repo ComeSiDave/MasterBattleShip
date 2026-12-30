@@ -2,16 +2,23 @@ extends Control
 ## The compass rose is the menu: a tap spins it, and a second chart unrolls below with the entries. Tap the rose or outside to roll it up.
 
 const Style := preload("res://view/style.gd")
-const TIME := 0.55  # seconds to unroll
-const ROSE := 118.0
-const ROLL := 22.0  # height of the part still rolled up
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita.\n\nIn rosso, quello che fa il nemico.\n\nTocca un'arma per sapere che cosa fa."
+signal opened
 
+const TIME := 0.55  # seconds to unroll
+const InkBox := preload("res://view/ink_box.gd")
+const ROSE := 94.0
+const DISC := 53.0  # radius of the raised patch it lies on
+const ROLL := 44.0  # height of the part still rolled up, with its shadow; at first it is thicker
+const SWING := 6.0  # seconds between one swing of the needle and the next: it says that the rose is alive
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita.\n\nIn rosso, quello che fa il nemico.\n\nQuello che è in rilievo si può toccare."
+
+var disc := Control.new()  # stays still while the rose turns, so that the light does not
 var rose := TextureButton.new()
-var sign := Label.new()
+var hub := Vector2.ZERO
+var seen := false  # whether it has ever been opened: then the rose needs not call any more
 var veil := ColorRect.new()
 var sheet := ColorRect.new()
-var roll := TextureRect.new()
+var roll := ColorRect.new()
 var box := VBoxContainer.new()
 var help := Label.new()
 var entries := {}  # name -> its button
@@ -38,51 +45,84 @@ func _init() -> void:
 	help.autowrap_mode = TextServer.AUTOWRAP_WORD
 	help.hide()
 	box.add_child(help)
-	var shade := Gradient.new()
-	shade.offsets = PackedFloat32Array([0.0, 0.3, 0.75, 1.0])
-	shade.colors = PackedColorArray([Color("8a6438"), Color("ecd6a0"), Color("b98f56"), Color("5a3a1e")])
-	roll.texture = GradientTexture2D.new()
-	roll.texture.gradient = shade
-	roll.texture.fill_to = Vector2(0, 1)
-	roll.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	sheet.material.set_shader_parameter("torn", true)
+	roll.material = ShaderMaterial.new()
+	roll.material.shader = preload("res://view/roll.gdshader")
+	roll.material.set_shader_parameter("chart", preload("res://assets/parchment.webp"))
 	roll.mouse_filter = MOUSE_FILTER_IGNORE
 	roll.hide()
 	add_child(roll)
+	disc.mouse_filter = MOUSE_FILTER_IGNORE
+	disc.draw.connect(_draw_disc)
+	add_child(disc)
 	rose.ignore_texture_size = true
 	rose.stretch_mode = TextureButton.STRETCH_KEEP_ASPECT_CENTERED
 	rose.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
 	rose.size = Vector2.ONE * ROSE
 	rose.pivot_offset = rose.size / 2
+	rose.button_down.connect(_press)
+	rose.button_up.connect(_press)
 	rose.pressed.connect(func(): turn(not open))
 	add_child(rose)
-	var slip := StyleBoxFlat.new()
-	slip.bg_color = Style.CREAM
-	slip.border_color = Style.INK
-	slip.set_border_width_all(1)
-	slip.content_margin_left = 7
-	slip.content_margin_right = 7
-	sign.add_theme_stylebox_override("normal", slip)
-	sign.text = "Menu"
-	sign.add_theme_font_size_override("font_size", 17)
-	sign.mouse_filter = MOUSE_FILTER_IGNORE
-	add_child(sign)
 
 
 func add(key: String, text: String, on_press: Callable) -> void:
 	var b := Button.new()
 	b.text = text
-	b.custom_minimum_size.y = 56
+	b.custom_minimum_size.y = 54
 	b.add_theme_font_size_override("font_size", 23)
 	b.pressed.connect(on_press)
 	box.add_child(b)
 	entries[key] = b
 
 
+## Room between what is used often and what throws something away.
+func gap() -> void:
+	var room := Control.new()
+	room.custom_minimum_size.y = 12
+	box.add_child(room)
+
+
+func _ready() -> void:
+	var swing := create_tween().set_loops()
+	swing.tween_interval(SWING)
+	swing.tween_callback(_swing)
+
+
+## Like a compass that feels the wind.
+func _swing() -> void:
+	if seen or tween and tween.is_running():
+		return
+	tween = create_tween()
+	for angle in [0.16, -0.1, 0.05, 0.0]:
+		tween.tween_property(rose, "rotation", angle, 0.35).set_trans(Tween.TRANS_SINE)
+
+
+## Under the finger the patch sinks, and the rose with it.
+func _press() -> void:
+	rose.position = hub - rose.size / 2 + (Vector2(1.0, 3.0) if rose.button_pressed else Vector2.ZERO)
+	disc.queue_redraw()
+
+
+func _draw_disc() -> void:
+	var edge := PackedVector2Array()
+	var line := PackedVector2Array()
+	var down := Vector2(1.0, 3.0) if rose.button_pressed else Vector2.ZERO
+	for i in 72:
+		var way := Vector2.from_angle(TAU * i / 72.0)
+		edge.append(down + way * (DISC + 0.8 * sin(i * 1.3) + 0.7 * sin(i * 2.9)))
+		line.append(down + way * (DISC - 3.5 + 0.3 * sin(i * 1.9)))
+	InkBox.patch(disc.get_canvas_item(), edge, InkBox.SUNK if rose.button_pressed else InkBox.MAIN, line)
+	for i in 72:
+		var way := Vector2.from_angle(TAU * i / 72.0)
+		disc.draw_line(down + way * (DISC - 3.5), down + way * (DISC - (7.5 if i % 6 == 0 else 5.5)), Color(Style.INK, 0.7), 0.8, true)
+
+
 ## Where the rose lies on the chart: its middle.
-func place(hub: Vector2) -> void:
-	rose.position = hub - rose.size / 2
-	sign.reset_size()
-	sign.position = hub + Vector2(-sign.size.x / 2, ROSE / 2 - 32)
+func place(p_hub: Vector2) -> void:
+	hub = p_hub
+	disc.position = hub
+	_press()
 	if open:
 		_unroll(1.0)
 
@@ -92,7 +132,9 @@ func turn(on: bool) -> void:
 		return
 	open = on
 	if on:
+		seen = true
 		read(false)
+		opened.emit()
 	veil.show()
 	sheet.show()
 	roll.show()
@@ -127,11 +169,14 @@ func read(on: bool) -> void:
 func _unroll(t: float) -> void:
 	var screen := get_viewport_rect().size
 	var wide := minf(screen.x - 28, 640 if help.visible else 420)
-	var top := rose.position.y + ROSE + 4
+	var top := hub.y + DISC + 10
 	box.position = Vector2(26, 24)
 	box.size = Vector2(wide - 52, 0)
-	var full := minf(box.get_combined_minimum_size().y + 52, screen.y - top - ROLL)
-	sheet.position = Vector2(clampf(rose.position.x + ROSE / 2 - wide / 2, 14, screen.x - 14 - wide), top)
+	var full := minf(box.get_combined_minimum_size().y + 60, screen.y - top - ROLL / 2)
+	sheet.position = Vector2(clampf(hub.x - wide / 2, 14, screen.x - 14 - wide), top)
 	sheet.size = Vector2(wide, full * t)
-	roll.position = Vector2(sheet.position.x - 5, top + full * t - 2)
-	roll.size = Vector2(wide + 10, ROLL)
+	var thick := ROLL + 18.0 * (1.0 - t)
+	roll.position = Vector2(sheet.position.x - 9, top + full * t - thick / 2)
+	roll.size = Vector2(wide + 18, thick)
+	roll.material.set_shader_parameter("size", roll.size)
+	roll.material.set_shader_parameter("turned", full * t)

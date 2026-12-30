@@ -54,8 +54,10 @@ var target_title := Label.new()
 var own_title := Label.new()
 var own_box: BoxContainer
 var own_side: BoxContainer
-var bar: Control
 var restart_button := Button.new()
+var note := ""  # what the last thing done by hand came to
+var leak := ""  # what it gave away
+var sure := false  # the menu has asked once before throwing the match away
 var hand := ""  # the weapon picked from the chips; none: missile on a cell, radar on the edge
 var chips := {}  # weapon -> its button, with the shots left
 var chip_row := HFlowContainer.new()
@@ -67,7 +69,7 @@ var ledger := Ledger.new()
 var foot := HFlowContainer.new()
 var menu := Menu.new()
 var status := RichTextLabel.new()  # two inks: red for what the enemy does
-var ammo_label := Label.new()
+var why := Label.new()  # why the match ended
 var boards := BoxContainer.new()
 var place_bar: Control
 var rotate_button := Button.new()
@@ -93,9 +95,6 @@ func _ready() -> void:
 		_place_rose())
 	root.add_child(header)
 
-	bar = _row(root)
-	bar.add_child(ammo_label)
-
 	status.bbcode_enabled = true
 	status.fit_content = true
 	status.scroll_active = false
@@ -106,14 +105,20 @@ func _ready() -> void:
 	place_bar = _row(root)
 	rotate_button.pressed.connect(func(): orientation = (orientation + 1) % ORIENTATIONS.size(); _refresh())
 	place_bar.add_child(rotate_button)
-	_button(place_bar, "Casuale", func(): m.place_random(placing); feel.play("miss"); _refresh())
+	_button(place_bar, "Rimescola", func(): m.place_random(placing); feel.play("miss"); _refresh())
 	_button(place_bar, "Svuota", func(): m.clear_fleet(placing); _refresh())
 	ready_button.text = "Pronto"
 	ready_button.pressed.connect(_on_ready)
 	place_bar.add_child(ready_button)
+	place_bar.add_theme_constant_override("h_separation", 8)
+	for b in place_bar.get_children():
+		b.custom_minimum_size.y = 54
+	Style.main(ready_button)
+	ready_button.custom_minimum_size.x = 120
 
 	boards.alignment = BoxContainer.ALIGNMENT_CENTER
 	root.add_child(boards)
+	root.move_child(place_bar, -1)  # below the board, near the thumb
 	target_box = _titled(boards, target_title, target_view)
 	own_box = _titled(boards, own_title, own_view)
 	own_box.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -125,10 +130,9 @@ func _ready() -> void:
 	own_title.reparent(own_side)
 	own_side.add_child(ledger)
 	chip_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	chip_row.add_theme_constant_override("h_separation", 0)
+	chip_row.add_theme_constant_override("h_separation", 6)
+	chip_row.add_theme_constant_override("v_separation", 6)
 	own_side.add_child(chip_row)
-	var bare := StyleBoxEmpty.new()
-	bare.set_content_margin_all(3)
 	for weapon in Armory.NAMES:
 		var chip := _button(chip_row, "", _on_chip.bind(weapon))
 		chip.toggle_mode = true
@@ -138,17 +142,22 @@ func _ready() -> void:
 		chip.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		chip.add_theme_constant_override("h_separation", 0)
 		chip.custom_minimum_size = Vector2(50, 66)
-		for state in ["normal", "hover", "disabled"]:
-			chip.add_theme_stylebox_override(state, bare)
+		chip.add_theme_font_override("font", Style.TYPE)
+		if weapon in ["lookout", "rocket", "salvo"]:
+			Style.held(chip)
 		chips[weapon] = chip
 	restart_button.pressed.connect(_on_restart)
-	restart_button.custom_minimum_size = Vector2(200, 50)
-	restart_button.add_theme_font_size_override("font_size", 23)
+	restart_button.custom_minimum_size = Vector2(220, 58)
+	Style.main(restart_button)
 	foot.alignment = FlowContainer.ALIGNMENT_CENTER
 	foot.add_theme_constant_override("h_separation", 10)
 	own_side.add_child(foot)
+	why.autowrap_mode = TextServer.AUTOWRAP_WORD
+	why.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	foot.add_child(why)
 	foot.add_child(restart_button)
 
+	target_view.foe = true
 	target_view.cell_pressed.connect(_on_target)
 	target_view.edge_pressed.connect(func(start, dir):
 		if hand in ["", "rocket"]:  # half way through another weapon, the edge would be a slip of the finger
@@ -193,14 +202,33 @@ func _ready() -> void:
 func _fill_menu() -> void:
 	var leave := func(action: Callable): return func(): menu.turn(false); action.call()
 	menu.add("resume", "Riprendi", menu.turn.bind(false))
-	menu.add("campaign", "Torna alla campagna", leave.call(_continue))
-	menu.add("restart", "", leave.call(_start_over))
-	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
-	menu.add("free", "Partita libera", leave.call(free_screen.show))
+	Style.main(menu.entries.resume)
 	menu.add("help", "Come si gioca", menu.read.bind(true))
 	menu.add("sound", "", func(): feel.toggle_sound(); _refresh())
+	menu.add("free", "Partita libera", leave.call(free_screen.show))
+	menu.add("campaign", "Torna alla campagna", leave.call(_continue))
+	menu.gap()
+	menu.add("restart", "", func():
+		if not sure:
+			sure = true
+			menu.entries.restart.text = "Sicuro? Tocca ancora"
+			menu.entries.restart.add_theme_color_override("font_color", WARNING)
+			return
+		menu.turn(false)
+		_start_over())
+	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
 	menu.add("back", "Indietro", menu.read.bind(false))
+	menu.opened.connect(func(): sure = false; _name_entries())
 	menu.read(false)
+
+
+func _name_entries() -> void:
+	menu.entries.sound.text = "Suono: no" if feel.muted else "Suono: sì"
+	menu.show_entry("campaign", level < 0)
+	menu.show_entry("restart", phase == Phase.PLACE or phase == Phase.PLAY)  # once it is over, the button below goes on
+	if not sure:
+		menu.entries.restart.text = "Ricomincia la partita" if level < 0 else "Ricomincia il livello"
+		menu.entries.restart.remove_theme_color_override("font_color")
 
 
 ## The rose lies in the header; in landscape, where there is none, in the corner.
@@ -208,9 +236,11 @@ func _place_rose() -> void:
 	menu.place(header.global_position + Header.HUB if header.visible else Vector2(get_viewport_rect().size.x - 64, 64))
 
 
-## Writes under the header, or beside the own board, what just happened.
+## Writes beside the own board what the enemy just did, in red. What the player did goes above the other board, see `note`.
 func _say(text: String) -> void:
-	status.text = "\n".join(Array(text.split("\n")).map(func(line): return "[color=#%s]%s[/color]" % [Style.RED.to_html(false), line] if line.begins_with("IA:") else line))
+	if m and phase == Phase.PLAY and players[1].ai and _low(0) != "":
+		text += "\n" + _low(0)
+	status.text = "\n".join(Array(text.split("\n", false)).map(func(line): return "[color=#%s]%s[/color]" % [Style.RED.to_html(false), line] if line.begins_with("Nemico:") or line.begins_with("Ti ") else line))
 
 
 ## Picks the campaign up from where the save left it.
@@ -232,7 +262,7 @@ func _continue() -> void:
 ## Asks first: it throws the old campaign away.
 func _new_campaign() -> void:
 	var items := Campaign.START.map(func(s): return {"ship": s, "text": _card(s), "free": false})
-	fleet_screen.open("Nuova campagna", "Ricominci dal livello 1 con queste navi. Quella in corso va persa.\n\n" + _briefing(0), items, 0, 0, "Parti", true)
+	fleet_screen.open("Nuova campagna", "[color=#%s]La campagna in corso va persa.[/color]\nRicominci dal livello 1 con queste navi.\n\n" % Style.RED.to_html(false) + _briefing(0), items, 0, 0, "Cancella e riparti", true)
 	if await fleet_screen.closed != null:
 		campaign.restart()
 	_continue()
@@ -310,12 +340,13 @@ func _resume(d: Dictionary) -> void:
 		else:
 			players[1].ai.overhear(e)
 	phase = Phase.PLAY
-	_say("Partita ripresa: tocca a te.")
+	note = "Partita ripresa: tocca a te"
+	_say("")
 	_refresh()
 	target_view.settle()
 	own_view.settle()
 	if m.turn == 1:  # closed while the AI was about to answer
-		_after_move("Partita ripresa.")
+		_after_move("")
 
 
 ## Saves the match in progress, after every shot.
@@ -330,10 +361,13 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	_zoom_away()
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
 	if vs_ai:
-		players = [{"name": "Tu", "ai": null}, {"name": "IA", "ai": AI.new(rules.size, m.sides[0].fleet, ai)}]
-		m.place_random(1)
+		players = [{"name": "Tu", "ai": null}, {"name": "Nemico", "ai": AI.new(rules.size, m.sides[0].fleet, ai)}]
+	m.place_random(1)
+	m.place_random(0)  # ready to fly: who wants to can still move everything
 	placing = 0
 	phase = Phase.PLACE
+	note = ""
+	leak = ""
 	_say("")
 	overlay.hide()
 	_refresh()
@@ -362,7 +396,8 @@ func _on_ready() -> void:
 		_pass_to(players[0], "inizia la partita.")
 	else:
 		_keep()
-		_say("Tocca a te: una casella per il missile, il bordo per il radar.")
+		note = ""
+		_say("")
 		_refresh()
 
 
@@ -382,7 +417,8 @@ func _on_chip(weapon: String) -> void:
 	if take:
 		hand = weapon
 	else:
-		_say(Armory.ABOUT[weapon])
+		note = Armory.HINT.get(weapon, "")
+		target_view.show_where({"missile": "cells", "radar": "edges"}.get(weapon, ""))
 	_refresh()
 
 
@@ -409,13 +445,15 @@ func _human_move(move: Dictionary) -> void:
 	if phase != Phase.PLAY or players[m.turn].ai != null:
 		return
 	if m.arsenal(m.turn)[move.weapon] == 0:
-		_say("Nessun colpo per l'arma %s: navi abbattute o scariche." % Armory.NAMES[move.weapon])
+		note = "%s: colpi finiti" % Armory.NAMES[move.weapon].capitalize()
 		feel.play("no")
+		_refresh()
 		return
 	var message := _fire(move)
 	if message != "":
 		_put_away()
-		_after_move(message)
+		note = message
+		_after_move(leak if players[1].ai else message)
 
 
 ## Plays a move for the side whose turn it is, tells that side's AI what it saw, and returns the
@@ -430,26 +468,42 @@ func _fire(move: Dictionary) -> String:
 	elif players[1].ai:
 		players[1].ai.overhear(e)
 	_sound(e)
+	leak = "Scoperta una tua linea" if players[1].ai and not who.ai and not e.get("lines", []).is_empty() else ""
+	var text := _mine(e) if players[1].ai and not who.ai else "%s: %s" % [who.name, _theirs(e)]
+	if who.ai and not e.get("lines", []).is_empty():
+		text += "\nNemico: linea scoperta"
+	return text
+
+
+## What a shot of the player came to, in the few words that fit above the board.
+func _mine(e: Dictionary) -> String:
 	var ray := ""
 	if e.has("exit"):
-		ray = "è rimasto intrappolato tra le navi" if e.echo < 0 else "è tornato in %d passi" % e.echo if e.echo > 0 else "è uscito: segui il segno " + BoardView.ROMAN[(e.n - 1) % BoardView.ROMAN.size()]
+		ray = "intrappolato tra le navi" if e.echo < 0 else "torna in %d passi" % e.echo if e.echo > 0 else "esce al segno " + BoardView.ROMAN[(e.n - 1) % BoardView.ROMAN.size()]
 	if e.weapon == "radar":
-		return "%s: il radar %s." % [who.name, ray]
+		return "Radar: " + ray
+	var results := [e.result] + ([e.more.result] if e.has("more") else [])
+	if results.has("sunk"):
+		return "Nave nemica abbattuta!"
+	if e.weapon == "salvo":
+		return "Salva: " + ", ".join(results.map(func(x): return {"miss": "a vuoto", "hit": "a segno", "parried": "fermato"}[x]))
+	if e.result == "parried":
+		return "Fermato dalla contraerea"
 	if e.weapon == "rocket" and e.result == "miss":
-		return "%s: razzo a vuoto, nessuna nave su tutta la linea." % who.name
-	var text := _outcome(e)
-	if e.has("more"):
-		text += ", poi " + _outcome(e.more)
-	if e.has("lines") and not e.lines.is_empty():
-		text += ". In rosso, la linea dove si nasconde una nave"
-	if ray != "":
-		text += ". Il raggio " + ray
-	return "%s: %s %s." % [who.name, Armory.NAMES[e.weapon], text]
+		return "Razzo a vuoto: linea libera"
+	var text: String = Armory.NAMES[e.weapon].capitalize() + (" a segno" if e.result == "hit" else " a vuoto")
+	return text + (": il raggio " + ray if ray != "" else "")
 
 
-func _outcome(strike: Dictionary) -> String:
-	var text: String = {"miss": "a vuoto", "hit": "a segno", "sunk": "a segno, nave abbattuta", "parried": "fermato dalla contraerea"}[strike.result]
-	return text + (" (" + Armory.NAMES[strike.lost] + ")" if strike.has("lost") else "")
+## The same for the enemy, shorter still: it goes beside the own board.
+func _theirs(e: Dictionary) -> String:
+	if e.weapon == "radar":
+		return "radar intrappolato" if e.echo < 0 else "radar, %d passi" % e.echo if e.echo > 0 else "radar, segno " + BoardView.ROMAN[(e.n - 1) % BoardView.ROMAN.size()]
+	var results := [e.result] + ([e.more.result] if e.has("more") else [])
+	if results.has("sunk"):
+		return "nave abbattuta"
+	var weapon: String = "" if e.weapon == "missile" else Armory.NAMES[e.weapon] + " "
+	return weapon + ("a segno" if results.has("hit") else "fermato" if results.has("parried") else "a vuoto")
 
 
 ## The strongest thing that happened in a move is the one to hear, after the shot itself.
@@ -479,9 +533,10 @@ func _after_move(message: String) -> void:
 		if m == now:
 			await _zoom_in()
 		if m == now:
-			_after_move(message + "\n" + _fire(next.ai.choose(m.arsenal(m.turn))))
+			_after_move(_fire(next.ai.choose(m.arsenal(m.turn))) + ("\n" + message if message != "" else ""))
 			_zoom_out()
 	elif players[1].ai == null:
+		note = ""
 		_pass_to(next, "tocca a te.", message)
 	else:
 		_keep()
@@ -582,7 +637,6 @@ func _arrange_own() -> void:
 	own_box.custom_minimum_size.y = own_view.box if over else 0  # the boards do not jump
 	own_box.vertical = not beside
 	var wide: int = PORTRAIT.x - own_view.box - 6 if beside and not over else BOARD
-	bar.visible = not beside and playing
 	restart_button.visible = over
 	status.visible = not over
 	if portrait and playing != (status.get_parent() == own_side):
@@ -591,26 +645,21 @@ func _arrange_own() -> void:
 	elif not portrait and status.get_parent() != root:
 		status.reparent(root)
 		root.move_child(status, 2)
-	status.custom_minimum_size = Vector2(wide if portrait else BOARD, 24 if portrait and not playing else 40)
 	var titled := over or portrait and playing  # a name in fine script; while placing, a story to read
 	own_title.add_theme_font_override("font", Style.SCRIPT if titled else Style.PEN)
 	own_title.add_theme_font_size_override("font_size", 44 if over else 30 if titled else 20)
 	own_title.custom_minimum_size.x = wide
 	foot.custom_minimum_size.x = wide
-	ammo_label.autowrap_mode = TextServer.AUTOWRAP_WORD if over else TextServer.AUTOWRAP_OFF
-	ammo_label.custom_minimum_size.x = wide if over else 0
-	ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	if beside != (ammo_label.get_parent() == foot):
-		ammo_label.reparent(foot if beside else bar)
-		ammo_label.get_parent().move_child(ammo_label, 0)
+	why.visible = over
+	why.custom_minimum_size.x = wide
 	target_title.add_theme_font_size_override("font_size", 20)
 	var fleet: Array = [] if not playing or over else _fleet(_viewer())
 	var crowded := portrait and playing and Armory.NAMES.keys().filter(_carried).size() > 4  # two rows of small chips
-	status.add_theme_font_size_override("normal_font_size", 20 if not portrait or not playing else 18 if not crowded and status.get_parsed_text().length() < 100 else 15)
-	ammo_label.visible = over or not crowded or own_view.box >= OWN_MAX  # the title warns when they run low
+	status.custom_minimum_size = Vector2(wide if portrait else BOARD, 24 if portrait and (not playing or crowded) else 48)
+	status.add_theme_font_size_override("normal_font_size", 20 if not portrait or not playing else 17 if crowded else 19)
 	for chip in chips.values():
-		chip.custom_minimum_size = Vector2(mini(50, wide / 4), 46) if crowded else Vector2(76, 84)
-		chip.add_theme_font_size_override("font_size", 17 if crowded else 21)
+		chip.custom_minimum_size = Vector2((wide - 24) / 4, 58) if crowded else Vector2(78, 88)
+		chip.add_theme_font_size_override("font_size", 16 if crowded else 21)
 	own_title.visible = not portrait or not playing or over or not crowded and own_view.box >= OWN_MAX
 	ledger.visible = portrait and playing and not over and not crowded and height - PORTRAIT_USED >= 222 + Ledger.LINE * fleet.size()  # only where there is room
 	ledger.custom_minimum_size.x = wide
@@ -653,9 +702,7 @@ func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
 	chip_row.visible = phase == Phase.PLAY or phase == Phase.LAST
-	menu.entries.sound.text = "Suono: no" if feel.muted else "Suono: sì"
-	menu.entries.restart.text = "Nuova partita" if level < 0 else "Ricomincia il livello"
-	menu.show_entry("campaign", level < 0)
+	_name_entries()
 	menu.rose.texture_normal = header.rose
 	_show_place()
 	_arrange_own()
@@ -665,13 +712,14 @@ func _refresh() -> void:
 		own_view.weapons = m.sides[placing].weapons
 		own_view.setup(board, [], true)
 		own_view.tags = _tags(placing)
-		own_title.text = "%s: posiziona la flotta" % players[placing].name if level < 0 else "%s: %s" % [m.rules.title.capitalize(), Campaign.LEVELS[level].story]
+		own_view.quiet = false
+		own_title.text = "%s: posiziona la flotta" % players[placing].name if level < 0 else "%s. %s" % [m.rules.title.capitalize(), Campaign.LEVELS[level].story]
 		var fleet: Array = m.sides[placing].fleet
 		var placed: int = board.ships.size()
 		rotate_button.text = "Gira"
+		rotate_button.visible = placed < fleet.size()
 		ready_button.disabled = placed < fleet.size()
-		ammo_label.text = ""
-		_say("Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Flotta pronta: premi Pronto.")
+		_say("Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
 		own_view.queue_redraw()
 		return
 	var v := _viewer()
@@ -684,46 +732,67 @@ func _refresh() -> void:
 	own_view.parried = m.sides[v].parried
 	target_view.lines = _lines(v)
 	own_view.lines = _lines(1 - v)
-	own_view.tags = _tags(v)
+	own_view.tags = {} if boards.vertical and phase != Phase.OVER else _tags(v)  # too small there: they would hide the ships
+	target_view.armed = phase == Phase.PLAY
+	own_view.quiet = true
 	if zoom_tap.visible:
 		zoom_view.weapons = own_view.weapons
 		zoom_view.setup(me.board, own_view.rays, true)
 		zoom_view.parried = own_view.parried
 		zoom_view.lines = own_view.lines
-		zoom_view.tags = own_view.tags
+		zoom_view.tags = _tags(v)
 	target_view.tags = _tags(1 - v) if phase == Phase.OVER else {}
 	var left := m.arsenal(v)
-	var theirs := m.strikes(1 - v)
-	var mine := m.strikes(v)
-	target_title.text = "casella: missile  ·  bordo: radar"
 	own_title.text = "La mia flotta" if players[v].name == "Tu" else "Flotta di %s" % players[v].name
 	for weapon in chips:
 		var chip: Button = chips[weapon]
 		chip.visible = _carried(weapon)
 		chip.disabled = left[weapon] == 0
 		chip.text = str(left[weapon])
-		chip.set_pressed_no_signal(weapon == hand or hand == "" and weapon in ["missile", "radar"])
+		chip.set_pressed_no_signal(weapon == hand)
 	restart_button.text = _restart_text()
-	ammo_label.text = "%s: %d colpi" % [players[1 - v].name, theirs]
+	target_title.text = _headline(v)
 	target_title.remove_theme_color_override("font_color")
 	if phase == Phase.OVER:
-		target_title.text = "Flotta di %s svelata" % players[1 - v].name
 		own_title.text = _verdict()
-		ammo_label.text = "%s\nColpi rimasti — %s: %d · %s: %d" % [_why(), players[v].name, mine, players[1 - v].name, theirs]
-	elif phase == Phase.PLAY and hand == "lookout":
-		target_title.text = "Vedetta: tocca la casella dove cade" if target_view.aim == BoardView.NO_AIM else "Vedetta: tocca una freccia, è lì che guarda"
-	elif phase == Phase.PLAY and hand == "salvo":
-		target_title.text = "Salva: tocca la prima casella" if target_view.first == BoardView.NO_AIM else "Salva: ora la seconda"
-	elif phase == Phase.PLAY and hand == "rocket":
-		target_title.text = "Razzo: tocca il bordo, colpisce la prima nave sulla linea"
-	elif phase == Phase.PLAY and mini(mine, theirs) <= LOW:
-		target_title.text = "Missili quasi finiti — %s: %d · %s: %d" % [players[v].name, mine, players[1 - v].name, theirs]
-		target_title.add_theme_color_override("font_color", WARNING)
+		why.text = _why()
 	if zoom_tap.visible:
-		target_title.text = "La tua flotta sotto attacco — tocca per saltare"
 		target_title.add_theme_color_override("font_color", WARNING)
 	target_view.queue_redraw()
 	own_view.queue_redraw()
+
+
+## The line above the enemy's board: how to use what is in hand, or what the last shot came to, and what is still to try.
+func _headline(v: int) -> String:
+	if zoom_tap.visible:
+		return "La tua flotta sotto attacco"
+	if phase == Phase.OVER:
+		return "La flotta nemica" if players[1].ai else "Flotta di %s" % players[1 - v].name
+	match hand if phase == Phase.PLAY else "":
+		"lookout":
+			return "Vedetta: tocca dove cade" if target_view.aim == BoardView.NO_AIM else "Vedetta: tocca dove guarda"
+		"salvo":
+			return "Salva: tocca la prima casella" if target_view.first == BoardView.NO_AIM else "Salva: tocca la seconda"
+		"rocket":
+			return "Razzo: tocca il bordo"
+	var untried := []
+	if m.sides[1 - v].board.shots.is_empty():
+		untried.append("casella: missile")
+	if m.sides[v].rays.is_empty():
+		untried.append("bordo: radar")
+	var hint := " · ".join(untried)
+	if note == "" or hint == "":
+		return note + hint
+	return note + " · " + hint if note.length() + hint.length() < 38 else note
+
+
+## Missiles about to run out: danger if they are yours, good news if they are the enemy's.
+func _low(v: int) -> String:
+	if phase != Phase.PLAY:
+		return ""
+	if m.strikes(v) <= LOW:
+		return "Ti restano %d missili" % m.strikes(v)
+	return "Al nemico ne restano %d" % m.strikes(1 - v) if m.strikes(1 - v) <= LOW else ""
 
 
 func _restart_text() -> String:
@@ -739,7 +808,7 @@ func _verdict() -> String:
 ## Why the match ended, in the loser's name.
 func _why() -> String:
 	var you: bool = players[1 - m.winner].name == "Tu"
-	var who: String = "L'IA" if players[1 - m.winner].ai else players[1 - m.winner].name
+	var who: String = "Il nemico" if players[1 - m.winner].ai else players[1 - m.winner].name
 	if m.defeat() == "sunk":
 		return "La tua flotta è stata abbattuta." if you else "%s ha perso tutta la flotta." % who
 	var down := m.wasted(1 - m.winner)

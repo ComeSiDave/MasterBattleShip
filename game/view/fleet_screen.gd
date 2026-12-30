@@ -7,9 +7,10 @@ signal closed(picked)
 const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
 const Style := preload("res://view/style.gd")
+const InkBox := preload("res://view/ink_box.gd")
 
 var title := Label.new()
-var text := Label.new()
+var text := RichTextLabel.new()
 var scroll := ScrollContainer.new()
 var cards := HFlowContainer.new()
 var done := Button.new()
@@ -33,10 +34,15 @@ func _init() -> void:
 	add_child(box)
 	title.add_theme_font_override("font", Style.SCRIPT)
 	title.add_theme_font_size_override("font_size", 42)
-	for label in [title, text]:
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD
-		box.add_child(label)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	title.autowrap_mode = TextServer.AUTOWRAP_WORD
+	box.add_child(title)
+	text.bbcode_enabled = true
+	text.fit_content = true
+	text.scroll_active = false
+	text.mouse_filter = MOUSE_FILTER_IGNORE
+	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(text)
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	scroll.scroll_deadzone = 10  # a finger that slides scrolls, one that stays picks
@@ -45,10 +51,12 @@ func _init() -> void:
 	cards.size_flags_horizontal = SIZE_EXPAND_FILL
 	cards.add_theme_constant_override("v_separation", 8)
 	scroll.add_child(cards)
-	done.custom_minimum_size.y = 52
+	done.custom_minimum_size.y = 58
+	Style.main(done)
 	done.pressed.connect(func(): hide(); closed.emit(_picked()))
 	box.add_child(done)
 	back.text = "Indietro"
+	back.custom_minimum_size.y = 50
 	back.pressed.connect(func(): hide(); closed.emit(null))
 	box.add_child(back)
 	_build_about()
@@ -113,7 +121,11 @@ func _card(item: Dictionary) -> Button:
 	card.custom_minimum_size = Vector2(404, 62)
 	card.toggle_mode = item.free
 	card.mouse_filter = MOUSE_FILTER_PASS if item.free else MOUSE_FILTER_IGNORE  # the drags go on to the scroll
-	card.self_modulate.a = 1.0 if item.free else 0.9
+	if item.free:
+		Style.held(card)
+		card.draw.connect(_tick.bind(card))
+	else:  # only to be read
+		card.add_theme_stylebox_override("normal", InkBox.new(InkBox.FLAT))
 	card.toggled.connect(func(_on): _count())
 	var symbol := Button.new()
 	symbol.icon = Armory.ICONS[item.ship.weapon]
@@ -121,9 +133,19 @@ func _card(item: Dictionary) -> Button:
 	symbol.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	symbol.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
 	symbol.offset_left = -60
+	symbol.offset_top = 5
+	symbol.offset_bottom = -5
+	symbol.offset_right = -5
 	symbol.pressed.connect(_explain.bind(item.ship.weapon))
 	card.add_child(symbol)
 	return card
+
+
+## Picked: a tick in ink, next to its weapon.
+func _tick(card: Button) -> void:
+	if card.button_pressed:
+		var at := Vector2(card.size.x - 84, card.size.y / 2)
+		card.draw_polyline(PackedVector2Array([at + Vector2(-9, 0), at + Vector2(-3, 8), at + Vector2(11, -11)]), Style.CHOSEN, 3.5, true)
 
 
 func _explain(weapon: String) -> void:

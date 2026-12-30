@@ -9,7 +9,8 @@ const Rules := preload("res://core/match_rules.gd")
 var width := HSlider.new()
 var height := HSlider.new()
 var about := Label.new()
-var ai_level := OptionButton.new()
+var names := []
+var ai_level := ButtonGroup.new()
 
 
 func _init() -> void:
@@ -31,26 +32,38 @@ func _init() -> void:
 		box.add_child(label)
 	for slider in [width, height]:
 		var name_label := Label.new()
-		name_label.text = "Larghezza" if slider == width else "Altezza"
 		box.add_child(name_label)
+		names.append(name_label)
 		slider.min_value = Rules.MIN_SIDE
 		slider.max_value = Rules.MAX_SIDE
 		slider.value = 8
 		slider.custom_minimum_size.y = 40
 		slider.value_changed.connect(func(_v): _tell())
 		box.add_child(slider)
-	for level in ["IA facile", "IA media", "IA difficile"]:
-		ai_level.add_item(level)
-	ai_level.select(2)
-	box.add_child(ai_level)
+	var levels := HBoxContainer.new()
+	levels.add_theme_constant_override("separation", 8)
+	for level in ["Facile", "Medio", "Difficile"]:
+		var b := Button.new()
+		b.text = level
+		b.toggle_mode = true
+		b.button_group = ai_level
+		b.button_pressed = level == "Difficile"
+		b.size_flags_horizontal = SIZE_EXPAND_FILL
+		b.custom_minimum_size.y = 50
+		Style.held(b)
+		levels.add_child(b)
+	box.add_child(levels)
 	for vs_ai in [true, false]:
 		var start := Button.new()
-		start.text = "Contro l'IA" if vs_ai else "2 giocatori"
-		start.custom_minimum_size.y = 52
-		start.pressed.connect(func(): hide(); chosen.emit(_rules(), vs_ai, ai_level.selected))
+		start.text = "Gioca contro il nemico" if vs_ai else "Gioca in due"
+		start.custom_minimum_size.y = 56
+		if vs_ai:
+			Style.main(start)
+		start.pressed.connect(func(): hide(); chosen.emit(_rules(), vs_ai, ai_level.get_pressed_button().get_index()))
 		box.add_child(start)
 	var back := Button.new()
 	back.text = "Indietro"
+	back.custom_minimum_size.y = 50
 	back.pressed.connect(hide)
 	box.add_child(back)
 	_tell()
@@ -62,4 +75,6 @@ func _rules() -> Resource:
 
 
 func _tell() -> void:
+	names[0].text = "Larghezza: %d" % width.value
+	names[1].text = "Altezza: %d" % height.value
 	about.text = "Cielo %d per %d\nNavi per parte: %s caselle" % [width.value, height.value, ", ".join(Array(_rules().fleet).map(func(n): return str(n)))]

@@ -44,6 +44,7 @@ const GUST_REACH := 3  # cells where the radar is seen ploughing through the clo
 const SLIP := 14.0  # pixels a finger can slide and still tap
 const STROKE := 0.45  # cells of the clouds between the gusts under a finger that slides
 const MAX_STROKES := 24
+const SHOW_TIME := 1.2  # seconds cells or edges take to be pointed out, in two beats
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
 const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a blast
@@ -57,13 +58,18 @@ const SHIPS := {
 	4: [[preload("res://assets/ship_ves_0.png"), preload("res://assets/ship_ves_1.png"), preload("res://assets/ship_ves_2.png"), preload("res://assets/ship_ves_3.png")]],
 	5: [[preload("res://assets/ship_zep_0.png"), preload("res://assets/ship_zep_1.png"), preload("res://assets/ship_zep_2.png"), preload("res://assets/ship_zep_3.png")]],
 }
-const RAY_COLORS := [Color("c8452f"), Color("3a78b5"), Color("4f9a5b"), Color("8a559c"), Color("d9822b"), Color("2f9c9c"), Color("b8486f"), Color("8c6a3c")]  # hand-tinted map inks
+const RAY_COLORS := [Color("2b6560"), Color("3a78b5"), Color("4f9a5b"), Color("8a559c"), Color("d9822b"), Color("2f9c9c"), Color("b8486f"), Color("8c6a3c")]  # hand-tinted map inks
 
 var board
 var box := int(SPAN) * CELL  # the longest side of the board with its frame, on the screen; the cells fill it
 var cell_size := CELL
 var scope := 1.0  # a cell of the grid, in cells of the clouds
 var show_ships := false
+var foe := false  # the board to strike: its free edges carry a small arrow, where the radar goes in
+var armed := false  # whether it can be struck now
+var quiet := false  # it is only to be watched: a tap leaves no mark
+var shown := ""  # what to point out, the cells or the edges, and since when
+var shown_at := -INF
 var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, shot cell] -> clock when this view first showed it
 var beams := {}  # [board, ray number] -> clock when this view first showed it
@@ -117,6 +123,12 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	wrecks.queue_redraw()
 
 
+## Points out where a weapon is aimed: "cells" or "edges".
+func show_where(what: String) -> void:
+	shown = what
+	shown_at = clock
+
+
 ## Takes what the board shows as long past: a match picked up again must not explode all at once.
 func settle() -> void:
 	clock += OPEN_TIME + HEAL_TIME
@@ -153,7 +165,7 @@ func _gui_input(event: InputEvent) -> void:
 	if event.pressed:
 		down = event.position
 		stroke = event.position
-		touched = Vector2i((down / cell_size).floor()) - Vector2i.ONE
+		touched = NO_AIM if quiet else Vector2i((down / cell_size).floor()) - Vector2i.ONE
 		touched_at = clock
 		queue_redraw()
 	elif down != Vector2.INF:
@@ -231,6 +243,8 @@ func _draw() -> void:
 		_draw_tag(ship, tags[ship][0], tags[ship][1])
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
+	if foe and armed:
+		_draw_ways_in()
 	for ray in rays:
 		_draw_mark(ray)
 	if aim != NO_AIM:
@@ -345,7 +359,7 @@ func _process(delta: float) -> void:
 	strokes = strokes.filter(func(s): return clock - s[1] < WAKE_TIME)
 	if flying or not strokes.is_empty() or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
-	if falling or flying or clock - touched_at < TOUCH_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -491,23 +505,58 @@ func _draw_known(cell: PackedInt32Array) -> void:
 	draw_texture_rect(Armory.ICONS.flak, slip.grow(-cell_size * 0.02), false)
 
 
-## A ship was heard in this column or row: the whole of it is washed in red, with a pointer at both ends.
+## A ship was heard in this column or row: the whole of it is washed, in red if it is the enemy who knows.
 func _draw_line(line: Dictionary) -> void:
 	var along := Vector2(0, 1) if line.axis == 0 else Vector2(1, 0)
 	var last: int = board.dims[1 - line.axis]
 	var band := _rect(Vector2i(line.at, 0) if line.axis == 0 else Vector2i(0, line.at))
 	band.size += along * cell_size * (last - 1)
-	draw_rect(band, Color(Style.RED, 0.2))
-	draw_rect(band.grow(-1), Color(Style.RED, 0.75), false, 2.0)
+	var ink: Color = INK if foe else Style.RED
+	draw_rect(band, Color(CREAM, 0.4) if foe else Color(ink, 0.2))
+	draw_rect(band.grow(-1), Color(ink, 0.75), false, 2.0)
 	for end in [-1, last]:
-		_draw_pointer(Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at), along if end < 0 else -along, Style.RED)
+		_draw_pointer(Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at), along if end < 0 else -along, ink)
 
 
-## Brackets that close on the cell under the finger.
+## Brackets that close on the cell under the finger and stay until it lifts: only then the shot goes, and sliding away calls it off.
 func _draw_touch() -> void:
 	var t := (clock - touched_at) / TOUCH_TIME
-	if t < 1.0:
-		_brackets(_rect(touched).get_center(), lerpf(1.1, 0.5, ease(t, 0.3)), Color(RAY_COLORS[0], 1.0 - t * t))
+	var holding := down != Vector2.INF
+	if touched != NO_AIM and (t < 1.0 or holding):
+		_brackets(_rect(touched).get_center(), lerpf(1.1, 0.5, ease(minf(t, 1.0), 0.3)), Color(INK, 1.0 if holding else 1.0 - t * t))
+
+
+## 0..1, in two beats, while cells or edges are pointed out.
+func _beat(what: String) -> float:
+	var t := (clock - shown_at) / SHOW_TIME
+	return pow(sin(t * TAU), 2.0) if shown == what and t < 1.0 else 0.0
+
+
+## A small arrow in pen on every free cell of the edge, pointing at the sky: the radar goes in there.
+func _draw_ways_in() -> void:
+	var beat := _beat("edges")
+	var taken := {}
+	for ray in rays:
+		taken[ray["in"]] = true
+		if ray.echo == 0:
+			taken[ray.out] = true
+	for line in lines:
+		for end in [-1, board.dims[1 - line.axis]]:
+			taken[Vector2i(line.at, end) if line.axis == 0 else Vector2i(end, line.at)] = true
+	for axis in 2:
+		for i in board.dims[1 - axis]:
+			for side in 2:
+				var cell := Vector2i(-1 if side == 0 else board.dims[0], i) if axis == 0 else Vector2i(i, -1 if side == 0 else board.dims[1])
+				if taken.has(cell):
+					continue
+				var out := (Vector2.LEFT if axis == 0 else Vector2.UP) * (1 - 2 * side)
+				var tip := _rect(cell).get_center() + out * cell_size * (0.04 - 0.1 * beat)
+				var arm := cell_size * (0.17 + 0.05 * beat)
+				var bend := 0.8 * sin(i * 2.3 + side + axis)  # no two are alike
+				draw_polyline(PackedVector2Array([tip + (out + out.orthogonal()) * arm + out * bend, tip, tip + (out - out.orthogonal()) * arm]), Color(INK, lerpf(0.6, 1.0, beat)), maxf(1.4, cell_size * (0.045 + 0.03 * beat)), true)
+	beat = _beat("cells")
+	if beat > 0.0:
+		draw_rect(Rect2(Vector2.ONE * cell_size, Vector2(board.dims[0], board.dims[1]) * cell_size), Color(CREAM, 0.4 * beat))
 
 
 ## White corners around the last missile.
@@ -575,7 +624,7 @@ func _name_mark(ray: Dictionary, cell: Vector2i) -> void:
 	if ray.rocket:
 		draw_texture_rect(Armory.ICONS.rocket, _rect(cell).grow(-cell_size * 0.22), false)
 	else:
-		_write(_rect(cell).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 13, _ray_color(ray))
+		_write(_rect(cell).get_center(), ROMAN[(ray.n - 1) % ROMAN.size()], 15, _ray_color(ray))
 
 
 ## The lookout about to drop: its cell, and an arrow for each way it can look.
@@ -586,7 +635,7 @@ func _draw_aim() -> void:
 		var cell := aim + Vector2i(TURNS[i])
 		if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(cell):
 			draw_rect(_rect(cell), Color(CREAM, 0.8))
-			_draw_pointer(cell, TURNS[i], Style.RED)
+			_draw_pointer(cell, TURNS[i], Style.CHOSEN)
 
 
 

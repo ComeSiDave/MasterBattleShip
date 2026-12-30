@@ -9,8 +9,10 @@ const ABOUT := {
 	"rocket": "Tocca il bordo: vola dritto e colpisce la prima nave che incontra. Se non ne trova, tutta la linea è vuota.",
 	"salvo": "Due missili nello stesso turno, su due caselle a scelta. In cambio il nemico scopre la riga in cui si trova la nave che spara.",
 	"flak": "Scatta da sola: ferma i primi colpi che centrerebbero una tua nave. Il nemico però capisce che lì c'è qualcosa.",
-	"listener": "Scatta da solo: quando una nave nemica ancora intatta ti colpisce, la colonna in cui si trova si tinge di rosso.",
+	"listener": "Scatta da solo: quando una nave nemica ancora intatta ti colpisce, la colonna in cui si trova viene segnata.",
 }
+## The same in a few words, for whoever touches it during a match.
+const HINT := {"missile": "Missile: tocca una casella", "radar": "Radar: tocca una freccia sul bordo", "flak": "Contraerea: scatta da sola", "listener": "Ascolto: scatta da solo"}
 const DEFENCES := ["flak", "listener"]
 const ICONS := {
 	"missile": preload("res://assets/icon_missile.png"),

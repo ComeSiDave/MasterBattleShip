@@ -28,7 +28,7 @@ func _draw() -> void:
 		var y := LINE * (i + 0.75)
 		var ink := Color(Style.INK, 0.6 if rows[i][2] else 1.0)
 		draw_string(Style.PEN, Vector2(14, y), rows[i][0], HORIZONTAL_ALIGNMENT_LEFT, -1, 19, ink)
-		draw_string(Style.PEN, Vector2(size.x - 44, y), rows[i][1], HORIZONTAL_ALIGNMENT_RIGHT, 30, 19, ink)
+		draw_string(Style.TYPE, Vector2(size.x - 44, y), rows[i][1], HORIZONTAL_ALIGNMENT_RIGHT, 30, 17, ink)
 		draw_line(Vector2(108, y - 3), Vector2(size.x - 46, y - 3), Color(Style.INK, 0.5), 0.6, true)
 		if rows[i][2]:
 			draw_line(Vector2(10, y - 3), Vector2(size.x - 12, y - 6), Style.RED, 1.3, true)
