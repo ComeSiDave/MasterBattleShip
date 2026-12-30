@@ -1,5 +1,6 @@
 extends Control
 ## Draws a 2D board plus a one-cell margin, where the clouds dissolve into the paper. Tap a cell to fire, tap the margin to aim the radar.
+## A finger that slides fires nothing: it only strokes the clouds, the same way whatever lies below.
 
 signal cell_pressed(cell: PackedInt32Array)
 signal edge_pressed(start: PackedInt32Array, dir: PackedInt32Array)
@@ -40,6 +41,9 @@ const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const ECHO_TIME := 1.0  # seconds from the mark where a ray goes in to the one where it comes out, however long its path
 const GUST_SPEED := 8.0  # cells per second
 const GUST_REACH := 3  # cells where the radar is seen ploughing through the clouds, going in and coming out
+const SLIP := 14.0  # pixels a finger can slide and still tap
+const STROKE := 0.45  # cells of the clouds between the gusts under a finger that slides
+const MAX_STROKES := 24
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
 const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a blast
@@ -75,6 +79,9 @@ var parried := {}  # cells where the flak stopped a shot: a ship is there, still
 var lines: Array = []  # {axis, at}: columns and rows where a ship of this board was heard
 var touched := NO_AIM  # the last cell or edge tapped, and when: it answers the finger at once
 var touched_at := -INF
+var down := Vector2.INF  # where the finger came down; INF: it is up, or it slid
+var stroke := Vector2.INF  # the last gust under a finger that slides
+var strokes := []  # gusts left by the finger, the latest first, see _gusts
 var first := NO_AIM  # the first cell of a salvo, waiting for the second
 var aim := NO_AIM  # the cell a lookout is aimed at: arrows around it choose where it looks
 
@@ -139,12 +146,35 @@ func left_to_watch() -> float:
 
 
 func _gui_input(event: InputEvent) -> void:
-	if not (event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT):
+	if event is InputEventMouseMotion and event.button_mask & MOUSE_BUTTON_MASK_LEFT:
+		_slide(event.position)
+	if not (event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT):
 		return
-	var p := Vector2i((event.position / cell_size).floor()) - Vector2i.ONE
-	touched = p
-	touched_at = clock
-	queue_redraw()
+	if event.pressed:
+		down = event.position
+		stroke = event.position
+		touched = Vector2i((down / cell_size).floor()) - Vector2i.ONE
+		touched_at = clock
+		queue_redraw()
+	elif down != Vector2.INF:
+		down = Vector2.INF
+		_tap(touched)
+
+
+## The clouds follow the finger and close behind it.
+func _slide(at: Vector2) -> void:
+	if down != Vector2.INF and at.distance_to(down) > SLIP:
+		down = Vector2.INF
+		touched = NO_AIM
+		queue_redraw()
+	var way := (at - stroke) / cell_size * scope
+	if down == Vector2.INF and way.length() > STROKE:
+		stroke = at
+		strokes.push_front([(at / cell_size - Vector2.ONE) * scope, clock, way.normalized(), false])
+		strokes.resize(mini(strokes.size(), MAX_STROKES))
+
+
+func _tap(p: Vector2i) -> void:
 	var w: int = board.dims[0]
 	var h: int = board.dims[1]
 	var in_x := p.x >= 0 and p.x < w
@@ -312,7 +342,8 @@ func _process(delta: float) -> void:
 			falls[ship] = minf(1.0, falls[ship] + delta / FALL_TIME)
 			falling = true
 	var flying := rays.any(func(ray): return _beam_age(ray) < WAKE_TIME + delta)
-	if flying or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
+	strokes = strokes.filter(func(s): return clock - s[1] < WAKE_TIME)
+	if flying or not strokes.is_empty() or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
 	if falling or flying or clock - touched_at < TOUCH_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
@@ -440,8 +471,8 @@ func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
 
 ## A slip of paper with the symbol of the weapon and the shots left.
 func _draw_tag(ship, weapon: String, text: String) -> void:
-	var size := int(cell_size * 0.62)
-	var side := cell_size * 0.72
+	var size := maxi(15, int(cell_size * 0.62))  # legible on the small board too
+	var side := size * 1.16
 	var words := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	var area := Vector2(side * 1.15 + words + (cell_size * 0.12 if text != "" else 0.0), side)
 	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
@@ -520,7 +551,7 @@ func _gusts() -> Array:
 		var when: float = booms.get([board, cell], clock)
 		if clock - when < WAKE_TIME:
 			gusts.push_front([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, when, Vector2.ZERO, true])
-	return gusts
+	return gusts + strokes
 
 
 ## What a ray leaves on the frame. It came home: an arrow that turns back, with the steps there and back.

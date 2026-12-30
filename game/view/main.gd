@@ -14,16 +14,17 @@ const Feel := preload("res://view/feel.gd")
 const FreeScreen := preload("res://view/free_screen.gd")
 const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
+const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
 const EXPEDITIONS := [["Europa", 3], ["Africa", 2]]  # the places of the campaign, in order, and how many levels each one has
 const RULES := preload("res://data/default_rules.tres")  # the shots of every ship, for the cards
 const BOARD := 12 * BoardView.CELL  # the longest side of a full-size board, frame included
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
-const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale \\", "diagonale /"]
+const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale verso il basso", "diagonale verso l'alto"]
 
 const LANDSCAPE := Vector2i(1152, 648)
 const PORTRAIT := Vector2i(440, 790)  # one full board across; the height left over goes to the own board
-const PORTRAIT_USED := 586  # height of everything but the own board, in portrait
+const PORTRAIT_USED := 592  # height of everything but the own board, in portrait
 const PLACE_USED := 338  # the same while placing the fleet
 const OWN_MAX := 264  # longest side of the own board: leaves room for the texts beside the own board
 
@@ -58,14 +59,14 @@ var restart_button := Button.new()
 var hand := ""  # the weapon picked from the chips; none: missile on a cell, radar on the edge
 var chips := {}  # weapon -> its button, with the shots left
 var chip_row := HFlowContainer.new()
-var sound_button := Button.new()
 var feel := Feel.new()
 var root := VBoxContainer.new()
 var paper := ColorRect.new()
 var header := Header.new()
 var ledger := Ledger.new()
 var foot := HFlowContainer.new()
-var status := Label.new()
+var menu := Menu.new()
+var status := RichTextLabel.new()  # two inks: red for what the enemy does
 var ammo_label := Label.new()
 var boards := BoxContainer.new()
 var place_bar: Control
@@ -87,18 +88,18 @@ func _ready() -> void:
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(root)
 	root.add_theme_constant_override("separation", 3)
-	header.item_rect_changed.connect(func(): paper.material.set_shader_parameter("top", header.global_position.y))
+	header.item_rect_changed.connect(func():
+		paper.material.set_shader_parameter("top", header.global_position.y)
+		_place_rose())
 	root.add_child(header)
 
 	bar = _row(root)
-	_button(bar, "Campagna", _continue)
-	_button(bar, "Nuova campagna", _new_campaign)
-	_button(bar, "Partita libera", free_screen.show)
 	bar.add_child(ammo_label)
-	sound_button.pressed.connect(func(): feel.toggle_sound(); _refresh())
-	bar.add_child(sound_button)
 
-	status.autowrap_mode = TextServer.AUTOWRAP_WORD
+	status.bbcode_enabled = true
+	status.fit_content = true
+	status.scroll_active = false
+	status.mouse_filter = MOUSE_FILTER_IGNORE
 	status.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(status)
 
@@ -141,10 +142,8 @@ func _ready() -> void:
 			chip.add_theme_stylebox_override(state, bare)
 		chips[weapon] = chip
 	restart_button.pressed.connect(_on_restart)
-	restart_button.add_theme_font_override("font", Style.SCRIPT)
-	restart_button.add_theme_font_size_override("font_size", 26)
-	for state in ["normal", "hover", "pressed"]:
-		restart_button.add_theme_stylebox_override(state, bare)
+	restart_button.custom_minimum_size = Vector2(200, 50)
+	restart_button.add_theme_font_size_override("font_size", 23)
 	foot.alignment = FlowContainer.ALIGNMENT_CENTER
 	foot.add_theme_constant_override("h_separation", 10)
 	own_side.add_child(foot)
@@ -178,6 +177,9 @@ func _ready() -> void:
 	add_child(zoom_tap)
 	zoom_tap.hide()
 	zoom_view.set_process(false)
+	_fill_menu()
+	add_child(menu)
+	overlay.visibility_changed.connect(func(): menu.visible = not overlay.visible)
 	add_child(fleet_screen)
 	free_screen.chosen.connect(func(rules, vs_ai, ai): free = {"rules": rules, "vs_ai": vs_ai, "ai": ai}; _new_game())
 	add_child(free_screen)
@@ -186,6 +188,29 @@ func _ready() -> void:
 	_continue()
 	get_window().size_changed.connect(_layout)
 	_layout()
+
+
+func _fill_menu() -> void:
+	var leave := func(action: Callable): return func(): menu.turn(false); action.call()
+	menu.add("resume", "Riprendi", menu.turn.bind(false))
+	menu.add("campaign", "Torna alla campagna", leave.call(_continue))
+	menu.add("restart", "", leave.call(_start_over))
+	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
+	menu.add("free", "Partita libera", leave.call(free_screen.show))
+	menu.add("help", "Come si gioca", menu.read.bind(true))
+	menu.add("sound", "", func(): feel.toggle_sound(); _refresh())
+	menu.add("back", "Indietro", menu.read.bind(false))
+	menu.read(false)
+
+
+## The rose lies in the header; in landscape, where there is none, in the corner.
+func _place_rose() -> void:
+	menu.place(header.global_position + Header.HUB if header.visible else Vector2(get_viewport_rect().size.x - 64, 64))
+
+
+## Writes under the header, or beside the own board, what just happened.
+func _say(text: String) -> void:
+	status.text = "\n".join(Array(text.split("\n")).map(func(line): return "[color=#%s]%s[/color]" % [Style.RED.to_html(false), line] if line.begins_with("IA:") else line))
 
 
 ## Picks the campaign up from where the save left it.
@@ -266,6 +291,13 @@ func _on_restart() -> void:
 		_continue()
 
 
+## Throws away the match in progress and starts it again.
+func _start_over() -> void:
+	if level >= 0 and phase in [Phase.PLACE, Phase.PLAY]:
+		campaign.keep({})
+	_on_restart()
+
+
 ## Plays a saved match again up to where it was, telling the AI what it had seen.
 func _resume(d: Dictionary) -> void:
 	if d.get("format") != Match.FORMAT or Match.from_dict(d).to_dict().rules != m.to_dict().rules:
@@ -278,7 +310,7 @@ func _resume(d: Dictionary) -> void:
 		else:
 			players[1].ai.overhear(e)
 	phase = Phase.PLAY
-	status.text = "Partita ripresa: tocca a te."
+	_say("Partita ripresa: tocca a te.")
 	_refresh()
 	target_view.settle()
 	own_view.settle()
@@ -302,7 +334,7 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 		m.place_random(1)
 	placing = 0
 	phase = Phase.PLACE
-	status.text = ""
+	_say("")
 	overlay.hide()
 	_refresh()
 
@@ -313,7 +345,7 @@ func _on_place(cell: PackedInt32Array) -> void:
 	if phase != Phase.PLACE or m.fleet_ready(placing):
 		return
 	if not m.place_ship(placing, cell, PackedInt32Array(ORIENTATIONS[orientation])):
-		status.text = "Non c'entra o tocca un'altra nave."
+		_say("Non c'entra o tocca un'altra nave.")
 		feel.play("no")
 		return
 	feel.play("miss")
@@ -330,7 +362,7 @@ func _on_ready() -> void:
 		_pass_to(players[0], "inizia la partita.")
 	else:
 		_keep()
-		status.text = "Tocca a te: una casella per il missile, il bordo per il radar."
+		_say("Tocca a te: una casella per il missile, il bordo per il radar.")
 		_refresh()
 
 
@@ -350,7 +382,7 @@ func _on_chip(weapon: String) -> void:
 	if take:
 		hand = weapon
 	else:
-		status.text = Armory.ABOUT[weapon]
+		_say(Armory.ABOUT[weapon])
 	_refresh()
 
 
@@ -377,7 +409,7 @@ func _human_move(move: Dictionary) -> void:
 	if phase != Phase.PLAY or players[m.turn].ai != null:
 		return
 	if m.arsenal(m.turn)[move.weapon] == 0:
-		status.text = "Nessun colpo per l'arma %s: navi abbattute o scariche." % Armory.NAMES[move.weapon]
+		_say("Nessun colpo per l'arma %s: navi abbattute o scariche." % Armory.NAMES[move.weapon])
 		feel.play("no")
 		return
 	var message := _fire(move)
@@ -440,7 +472,7 @@ func _after_move(message: String) -> void:
 	var next: Dictionary = players[m.turn]
 	if next.ai:
 		_keep()
-		status.text = message
+		_say(message)
 		_refresh()
 		var now := m
 		await get_tree().create_timer(REPLY).timeout  # your shot first: thinking freezes the picture for a moment
@@ -453,7 +485,7 @@ func _after_move(message: String) -> void:
 		_pass_to(next, "tocca a te.", message)
 	else:
 		_keep()
-		status.text = message
+		_say(message)
 		_refresh()
 
 
@@ -501,7 +533,7 @@ func _place_zoom(t: float) -> void:
 
 func _finish(message: String) -> void:
 	phase = Phase.LAST
-	status.text = message
+	_say(message)
 	if level >= 0 and m.winner == 0:  # saved now: the app may close on the last shot
 		campaign.win(m.sides[0].board.ships.map(func(s): return s.is_sunk()))
 	elif level >= 0:
@@ -518,7 +550,7 @@ func _finish(message: String) -> void:
 
 
 func _pass_to(side: Dictionary, what: String, before := "") -> void:
-	status.text = before
+	_say(before)
 	overlay.text = "%s\n\n%s, %s\n\nPassa il dispositivo e tocca lo schermo." % [before, side.name, what]
 	overlay.show()
 
@@ -534,6 +566,7 @@ func _layout() -> void:
 	header.visible = portrait
 	boards.add_theme_constant_override("separation", 2 if portrait else 40)
 	_refresh()
+	_place_rose()
 
 
 ## Playing in portrait, the own board is just for watching: it shrinks to the height left over,
@@ -549,8 +582,8 @@ func _arrange_own() -> void:
 	own_box.custom_minimum_size.y = own_view.box if over else 0  # the boards do not jump
 	own_box.vertical = not beside
 	var wide: int = PORTRAIT.x - own_view.box - 6 if beside and not over else BOARD
-	bar.visible = not beside
-	restart_button.visible = beside
+	bar.visible = not beside and playing
+	restart_button.visible = over
 	status.visible = not over
 	if portrait and playing != (status.get_parent() == own_side):
 		status.reparent(own_side if playing else root)
@@ -559,10 +592,9 @@ func _arrange_own() -> void:
 		status.reparent(root)
 		root.move_child(status, 2)
 	status.custom_minimum_size = Vector2(wide if portrait else BOARD, 24 if portrait and not playing else 40)
-	status.add_theme_font_size_override("font_size", 14 if portrait and playing else 17)
 	var titled := over or portrait and playing  # a name in fine script; while placing, a story to read
 	own_title.add_theme_font_override("font", Style.SCRIPT if titled else Style.PEN)
-	own_title.add_theme_font_size_override("font_size", 44 if over else 29 if titled else 16)
+	own_title.add_theme_font_size_override("font_size", 44 if over else 30 if titled else 20)
 	own_title.custom_minimum_size.x = wide
 	foot.custom_minimum_size.x = wide
 	ammo_label.autowrap_mode = TextServer.AUTOWRAP_WORD if over else TextServer.AUTOWRAP_OFF
@@ -571,12 +603,15 @@ func _arrange_own() -> void:
 	if beside != (ammo_label.get_parent() == foot):
 		ammo_label.reparent(foot if beside else bar)
 		ammo_label.get_parent().move_child(ammo_label, 0)
-	target_title.add_theme_font_size_override("font_size", 15 if portrait else 17)
+	target_title.add_theme_font_size_override("font_size", 20)
 	var fleet: Array = [] if not playing or over else _fleet(_viewer())
 	var crowded := portrait and playing and Armory.NAMES.keys().filter(_carried).size() > 4  # two rows of small chips
+	status.add_theme_font_size_override("normal_font_size", 20 if not portrait or not playing else 18 if not crowded and status.get_parsed_text().length() < 100 else 15)
+	ammo_label.visible = over or not crowded or own_view.box >= OWN_MAX  # the title warns when they run low
 	for chip in chips.values():
-		chip.custom_minimum_size = Vector2(mini(50, wide / 4), 50) if crowded else Vector2(50, 66)
-	own_title.visible = not crowded or own_view.box >= OWN_MAX or over
+		chip.custom_minimum_size = Vector2(mini(50, wide / 4), 46) if crowded else Vector2(76, 84)
+		chip.add_theme_font_size_override("font_size", 17 if crowded else 21)
+	own_title.visible = not portrait or not playing or over or not crowded and own_view.box >= OWN_MAX
 	ledger.visible = portrait and playing and not over and not crowded and height - PORTRAIT_USED >= 222 + Ledger.LINE * fleet.size()  # only where there is room
 	ledger.custom_minimum_size.x = wide
 	ledger.write(fleet)
@@ -618,7 +653,10 @@ func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
 	chip_row.visible = phase == Phase.PLAY or phase == Phase.LAST
-	sound_button.text = "Suono: no" if feel.muted else "Suono: sì"
+	menu.entries.sound.text = "Suono: no" if feel.muted else "Suono: sì"
+	menu.entries.restart.text = "Nuova partita" if level < 0 else "Ricomincia il livello"
+	menu.show_entry("campaign", level < 0)
+	menu.rose.texture_normal = header.rose
 	_show_place()
 	_arrange_own()
 	target_box.visible = not placing_phase
@@ -630,10 +668,10 @@ func _refresh() -> void:
 		own_title.text = "%s: posiziona la flotta" % players[placing].name if level < 0 else "%s: %s" % [m.rules.title.capitalize(), Campaign.LEVELS[level].story]
 		var fleet: Array = m.sides[placing].fleet
 		var placed: int = board.ships.size()
-		rotate_button.text = "Direzione: " + ORIENTATION_NAMES[orientation]
+		rotate_button.text = "Gira"
 		ready_button.disabled = placed < fleet.size()
 		ammo_label.text = ""
-		status.text = "Nave %s da %d caselle: tocca la casella di partenza." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed]] if placed < fleet.size() else "Flotta pronta: premi Pronto."
+		_say("Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Flotta pronta: premi Pronto.")
 		own_view.queue_redraw()
 		return
 	var v := _viewer()

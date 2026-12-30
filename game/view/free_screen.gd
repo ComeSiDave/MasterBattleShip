@@ -24,7 +24,7 @@ func _init() -> void:
 	title.text = "Partita libera"
 	title.add_theme_font_override("font", Style.SCRIPT)
 	title.add_theme_font_size_override("font_size", 42)
-	about.add_theme_font_size_override("font_size", 20)
+	about.add_theme_font_size_override("font_size", 23)
 	for label in [title, about]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD

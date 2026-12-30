@@ -1,5 +1,5 @@
 extends Control
-## The head of the chart: an old engraving, the name of the place in its cartouche with the skies of the journey, a compass rose.
+## The head of the chart: an old engraving, the name of the place in its cartouche with the skies of the journey, and room for the compass rose, which is the menu.
 
 const Style := preload("res://view/style.gd")
 const CARTOUCHE := preload("res://assets/etch_cartouche.png")
@@ -41,7 +41,6 @@ func show_sky(p_place: String, p_now: int, p_skies: int, salt: int) -> void:
 func _draw() -> void:
 	_fit(art, Rect2(8, 4, 104, 106))
 	_fit(CARTOUCHE, Rect2(111, -2, 212, 116))
-	_fit(rose, Rect2(HUB - Vector2.ONE * 59, Vector2.ONE * 118))
 	var middle := Vector2(217, 67 if skies > 0 else 76)
 	var size := 20
 	while Style.TYPE.get_string_size(place.to_upper(), HORIZONTAL_ALIGNMENT_LEFT, -1, size).x > 104:

@@ -71,7 +71,7 @@ func _build_about() -> void:
 	box.add_child(about_icon)
 	about_name.add_theme_font_override("font", Style.SCRIPT)
 	about_name.add_theme_font_size_override("font_size", 42)
-	about_text.add_theme_font_size_override("font_size", 20)
+	about_text.add_theme_font_size_override("font_size", 23)
 	for label in [about_name, about_text]:
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.autowrap_mode = TextServer.AUTOWRAP_WORD
@@ -113,7 +113,7 @@ func _card(item: Dictionary) -> Button:
 	card.custom_minimum_size = Vector2(404, 62)
 	card.toggle_mode = item.free
 	card.mouse_filter = MOUSE_FILTER_PASS if item.free else MOUSE_FILTER_IGNORE  # the drags go on to the scroll
-	card.self_modulate.a = 1.0 if item.free else 0.75
+	card.self_modulate.a = 1.0 if item.free else 0.9
 	card.toggled.connect(func(_on): _count())
 	var symbol := Button.new()
 	symbol.icon = Armory.ICONS[item.ship.weapon]
