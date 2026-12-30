@@ -44,8 +44,7 @@ const GUST_REACH := 3  # cells where the radar is seen ploughing through the clo
 const SLIP := 14.0  # pixels a finger can slide and still tap
 const STROKE := 0.45  # cells of the clouds between the gusts under a finger that slides
 const MAX_STROKES := 24
-const SHOW_TIME := 1.2  # seconds cells or edges take to be pointed out, in two beats
-const WAKE_SHOWN := 2.0  # seconds the arrows on the edge stay after a touch, before they fade
+const SHOW_TIME := 3.0  # seconds a weapon shows where it can strike: two beats, then it stays and fades
 const TOUCH_TIME := 0.3  # seconds the brackets take to close on a tap
 const LOOK_TIME := 1.6  # seconds to take in a shot, or where a radar came out
 const WAKE_TIME := 2.2  # seconds the clouds take to settle after a gust or a blast
@@ -66,12 +65,11 @@ var box := int(SPAN) * CELL  # the longest side of the board with its frame, on 
 var cell_size := CELL
 var scope := 1.0  # a cell of the grid, in cells of the clouds
 var show_ships := false
-var foe := false  # the board to strike: its free edges carry a small arrow, where the radar goes in
+var foe := false  # the board to strike
 var armed := false  # whether it can be struck now
 var quiet := false  # it is only to be watched: a tap leaves no mark
 var shown := ""  # what to point out, the cells or the edges, and since when
 var shown_at := -INF
-var woken_at := 0.0  # when the screen was last touched
 var falls := {}  # sunk ship -> progress of its fall, 0..1
 var booms := {}  # [board, shot cell] -> clock when this view first showed it
 var beams := {}  # [board, ray number] -> clock when this view first showed it
@@ -125,15 +123,17 @@ func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
 	wrecks.queue_redraw()
 
 
-## Points out where a weapon is aimed: "cells" or "edges".
+## Points out where a weapon can strike: "cells", "edges" or "" for nothing.
 func show_where(what: String) -> void:
 	shown = what
 	shown_at = clock
 
 
-## The screen was touched: the ways in for the radar show again for a while.
-func wake() -> void:
-	woken_at = clock
+## The hour of the day, one of CloudDeck.HOURS.
+func light(hour: String) -> void:
+	deck.light(hour)
+	for key in ["deep", "sun"]:
+		clouds.material.set_shader_parameter(key, CloudDeck.HOURS[hour][key])
 
 
 ## Takes what the board shows as long past: a match picked up again must not explode all at once.
@@ -250,8 +250,8 @@ func _draw() -> void:
 		_draw_tag(ship, tags[ship][0], tags[ship][1])
 	if not board.shots.is_empty():
 		_draw_last(board.shots.keys().back())
-	if foe and armed:
-		_draw_ways_in()
+	if armed and shown != "" and clock - shown_at < SHOW_TIME:
+		_draw_reach()
 	for ray in rays:
 		_draw_mark(ray)
 	if aim != NO_AIM:
@@ -366,7 +366,7 @@ func _process(delta: float) -> void:
 	strokes = strokes.filter(func(s): return clock - s[1] < WAKE_TIME)
 	if flying or not strokes.is_empty() or int(clock * LIVE_FPS) != int((clock - delta) * LIVE_FPS):
 		_stir()
-	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or foe and clock - woken_at < WAKE_SHOWN + 1.2 + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
+	if falling or flying or clock - touched_at < TOUCH_TIME + delta or clock - shown_at < SHOW_TIME + delta or (not booms.is_empty() and int(clock * BOOM[3]) != before):
 		queue_redraw()
 		wrecks.queue_redraw()
 
@@ -547,20 +547,16 @@ func _draw_touch() -> void:
 		_brackets(_rect(touched).get_center(), lerpf(1.1, 0.5, ease(minf(t, 1.0), 0.3)), Color(INK, 1.0 if holding else 1.0 - t * t))
 
 
-## 0..1, in two beats, while cells or edges are pointed out.
-func _beat(what: String) -> float:
-	var t := (clock - shown_at) / SHOW_TIME
-	return pow(sin(t * TAU), 2.0) if shown == what and t < 1.0 else 0.0
-
-
-## A small arrow in pen on every free cell of the edge, pointing at the sky: the radar goes in there.
-func _draw_ways_in() -> void:
-	var beat := _beat("edges")
-	var flash := _beat("cells")
-	if flash > 0.0:
-		draw_rect(Rect2(Vector2.ONE * cell_size, Vector2(board.dims[0], board.dims[1]) * cell_size), Color(CREAM, 0.4 * flash))
-	var seen := maxf(beat, 1.0 - smoothstep(WAKE_SHOWN, WAKE_SHOWN + 1.2, clock - woken_at))
-	if seen <= 0.0:
+## Where the weapon just chosen can strike: ink corners on the cells still whole, or small arrows on the free edges.
+func _draw_reach() -> void:
+	var t := clock - shown_at
+	var seen := 1.0 - smoothstep(SHOW_TIME - 0.7, SHOW_TIME, t)
+	var beat := pow(sin(minf(t, 1.0) * TAU), 2.0)
+	if shown == "cells":
+		for x in board.dims[0]:
+			for y in board.dims[1]:
+				if not board.shots.has(PackedInt32Array([x, y])):
+					_corners(_rect(Vector2i(x, y)), Color(INK, seen * (0.6 + 0.4 * beat)), 0.36 + 0.05 * beat)
 		return
 	var taken := {}
 	for ray in rays:
@@ -580,8 +576,17 @@ func _draw_ways_in() -> void:
 				var tip := _rect(cell).get_center() + out * cell_size * (0.04 - 0.1 * beat)
 				var arm := cell_size * (0.17 + 0.05 * beat)
 				var bend := 0.8 * sin(i * 2.3 + side + axis)  # no two are alike
-				draw_polyline(PackedVector2Array([tip + (out + out.orthogonal()) * arm + out * bend, tip, tip + (out - out.orthogonal()) * arm]), Color(INK, lerpf(0.6 * seen, 1.0, beat)), maxf(1.4, cell_size * (0.045 + 0.03 * beat)), true)
+				draw_polyline(PackedVector2Array([tip + (out + out.orthogonal()) * arm + out * bend, tip, tip + (out - out.orthogonal()) * arm]), Color(INK, seen * (0.65 + 0.35 * beat)), maxf(1.4, cell_size * (0.045 + 0.03 * beat)), true)
 
+
+## Four corners drawn with the pen, no two alike.
+func _corners(cell: Rect2, color: Color, reach: float) -> void:
+	for i in 4:
+		var way := Vector2(1 - 2 * (i % 2), 1 - 2 * (i / 2))
+		var shiver := sin(cell.position.x * 0.7 + cell.position.y * 1.3 + i * 2.1)
+		var p := cell.get_center() + way * cell_size * (reach + 0.02 * shiver)
+		var arm := cell_size * (0.13 + 0.03 * shiver)
+		draw_polyline(PackedVector2Array([p - Vector2(way.x * arm, -0.6 * shiver), p, p - Vector2(0.6 * shiver, way.y * arm)]), color, maxf(1.2, cell_size * 0.04), true)
 
 
 ## White corners around the last missile.
@@ -663,7 +668,6 @@ func _draw_aim() -> void:
 			_draw_pointer(cell, TURNS[i], Style.CHOSEN)
 
 
-
 ## A line of the grid, ruled by hand: it runs a little past the sky, never by the same length.
 func _rule(from: Vector2, along: Vector2, salt: int, edge: bool) -> void:
 	var way := along.normalized()
@@ -709,7 +713,6 @@ func _center(cell: PackedInt32Array) -> Vector2:
 
 func _rect(cell: Vector2i) -> Rect2:
 	return Rect2(Vector2(cell + Vector2i.ONE) * cell_size, Vector2.ONE * cell_size)
-
 
 
 ## Text centred on a point; `size` is for full-size cells.

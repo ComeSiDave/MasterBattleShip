@@ -6,6 +6,7 @@ render_mode skip_vertex_transform;
 // Smoke is made of the same puffs, born black in the crater and carried off by the wind.
 // A puff carries only its relief: slope in red and green, creases in blue. One light falls on the slope of the puff
 // and of the mountain under it together, so a mountain reads as one round body and not as a heap of scales.
+// The colours, and the shade a mountain throws on the others, come afterwards: light.gdshader.
 // INSTANCE_CUSTOM: picture 0..7, altitude 0..1 (-1: the floor, always there; 2 + n: smoke of source n), two random numbers.
 
 uniform vec4 peaks[100];  // mountains: x, y, radius in cells, height 0..1
@@ -30,10 +31,8 @@ varying vec2 slope;  // of the mountain, at this very point
 varying vec2 ground;  // its height, and how much another mountain shades it
 varying vec2 grain;  // where to read the shreds
 
-const vec3 SHADE = vec3(0.36, 0.54, 0.57);  // the same as in clouds.gdshader
-const vec3 PAPER = vec3(0.99, 0.97, 0.90);
-const vec2 TO_LIGHT = vec2(-0.62, -0.78);  // top left, like everything else
-const vec3 LIGHT_DIR = vec3(-0.47, -0.59, 0.66);
+uniform vec2 sun = vec2(-0.62, -0.78);  // towards the light: always more or less top left, like everything else
+uniform float climb = 0.66;  // how high it stands
 
 // Radius where nothing is left, not even the floor.
 float gap(vec4 hole) {
@@ -79,7 +78,7 @@ void vertex() {
 		if (source.z < 0.0) {
 			float turn = INSTANCE_CUSTOM.z * 40.0;
 			at = vec2(cos(turn), sin(turn)) * 0.42 * sqrt(INSTANCE_CUSTOM.w) + wind * 0.2 * (age - 0.5);
-			side = dot(at, -TO_LIGHT);
+			side = dot(at, -sun);
 			grown = 0.95;
 		}
 		grown *= smoothstep(0.0, 0.12, age);
@@ -107,7 +106,7 @@ void vertex() {
 		slope *= min(1.0, 1.3 / (length(slope) + 0.001)) * smoothstep(0.0, 0.3, here);  // the foot of a mountain is steep: no glare there
 		float shadow = 0.0;
 		for (int i = 1; i < 5; i++) {
-			shadow = max(shadow, height(p + TO_LIGHT * float(i) * 0.45) - here - float(i) * 0.1);
+			shadow = max(shadow, height(p + sun * float(i) * 0.45) - here - float(i) * 0.1);
 		}
 		ground = vec2(here, shadow + max(0.0, here - max(high, 0.0) - 0.35));  // deep inside a mountain it is dark
 	}
@@ -176,12 +175,13 @@ void fragment() {
 		float shreds = 0.65 * noise(grain) + 0.35 * noise(grain * 2.7);
 		COLOR.a *= smoothstep(0.0, 0.3, shreds - 0.85 + whole * 1.15);
 	}
+	vec3 toward = normalize(vec3(sun * 0.75, climb));
 	vec4 relief = texture(TEXTURE, UV);
 	vec2 tuft = relief.rg * 4.0 - 2.0;
-	// Smoke keeps its own colour; the cloud has two, shade and paper.
-	float sooty = 0.45 + 0.9 * clamp(dot(normalize(vec3(-tuft, 1.0)), LIGHT_DIR), 0.0, 1.0) * relief.b;
-	float lit = clamp(dot(normalize(vec3(-(tuft * 0.42 + slope * 1.5), 1.0)), LIGHT_DIR), 0.0, 1.0);
+	// No colours yet: how much light it takes, how high it is, how much it is smoke. light.gdshader does the rest.
+	float sooty = 0.45 + 0.9 * clamp(dot(normalize(vec3(-tuft, 1.0)), toward), 0.0, 1.0) * relief.b;
+	float lit = clamp(dot(normalize(vec3(-(tuft * 0.42 + slope * 1.5), 1.0)), toward), 0.0, 1.0);
 	lit = lit * 1.05 + 0.42 * ground.x - 1.3 * min(ground.y, 0.45) - 0.45 * (1.0 - relief.b) - 0.26;
-	vec3 cloud = mix(SHADE, PAPER, clamp(lit * 1.15, 0.0, 1.0));
-	COLOR.rgb = mix(cloud, tone * sooty, smoky);
+	float high = ground.x + 0.16 * (relief.b - 0.5);
+	COLOR.rgb = vec3(mix(clamp(lit, 0.0, 1.0), clamp(dot(tone, vec3(0.333)) * sooty, 0.0, 1.0), smoky), clamp(high * 0.7 + 0.15, 0.0, 1.0), smoky);
 }

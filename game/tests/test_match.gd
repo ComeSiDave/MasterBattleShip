@@ -236,6 +236,17 @@ func test_ai_with_only_lookouts_fires_them() -> void:
 	expect(move.weapon == "lookout" and ai._in_bounds(ai._add(move.cell, move.dir)), "a legal lookout")
 
 
+func test_resigning_loses_at_once_and_survives_the_log() -> void:
+	var m := Match.new(RULES, 3)
+	m.place_random(0)
+	m.place_random(1)
+	m.resign(0)
+	m.resign(1)
+	expect(m.winner == 1 and m.defeat() == "resigned", "who gives up loses, and the other cannot give up afterwards")
+	var back = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	expect(back.winner == 1 and back.defeat() == "resigned", "the log keeps it")
+
+
 func test_uneven_fleets_replay_from_json() -> void:
 	var m := _ai_match(12, UNEVEN)
 	expect(m.is_over() and m.commands.any(func(c): return c.type == "lookout"), "played to the end with lookouts")

@@ -81,10 +81,12 @@ func wasted(side: int) -> int:
 	return out
 
 
-## Why the loser lost: "sunk" (whole fleet) or "dry" (ships afloat with no shots that strike). "" while the match is on.
+## Why the loser lost: "resigned", "sunk" (whole fleet) or "dry" (ships afloat with no shots that strike). "" while the match is on.
 func defeat() -> String:
 	if not is_over():
 		return ""
+	if commands[-1].type == "resign":
+		return "resigned"
 	return "sunk" if sides[1 - winner].board.all_sunk() else "dry"
 
 
@@ -111,6 +113,11 @@ func apply(c: Dictionary) -> Dictionary:
 			return _rocket(c)
 		"salvo":
 			return _salvo(c)
+		"resign":
+			if is_over():
+				return {}
+			winner = 1 - side
+			return _log(c, {})
 	push_error("Unknown command %s" % c)
 	return {}
 
@@ -127,6 +134,10 @@ func place_ship(side: int, start: PackedInt32Array, step: PackedInt32Array) -> b
 
 func clear_fleet(side: int) -> void:
 	apply({"type": "clear", "side": side})
+
+
+func resign(side: int) -> void:
+	apply({"type": "resign", "side": side})
 
 
 func fire_missile(cell: PackedInt32Array) -> Dictionary:

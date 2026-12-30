@@ -16,7 +16,8 @@ const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
 const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
-const EXPEDITIONS := [["Europa", 3], ["Africa", 2]]  # the places of the campaign, in order, and how many levels each one has
+## The places of the campaign, in order, and the hour of each level: an expedition leaves in the morning and ends in the dark.
+const EXPEDITIONS := [["Europa", ["alba", "giorno", "sera"]], ["Africa", ["alba", "notte"]]]
 const RULES := preload("res://data/default_rules.tres")  # the shots of every ship, for the cards
 const BOARD := 12 * BoardView.CELL  # the longest side of a full-size board, frame included
 const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
@@ -28,6 +29,7 @@ const PORTRAIT_USED := 592  # height of everything but the own board, in portrai
 const PLACE_USED := 338  # the same while placing the fleet
 const OWN_MAX := 264  # longest side of the own board: leaves room for the texts beside the own board
 
+const LEAVE := {"resign": "Arrenditi", "restart": "Ricomincia"}  # the two ways out of a match
 const WARNING := Style.RED
 const LOW := 5  # missiles left when the warning starts
 const REPLY := 1.1  # seconds to watch your own shot before the AI answers
@@ -57,7 +59,7 @@ var own_side: BoxContainer
 var restart_button := Button.new()
 var note := ""  # what the last thing done by hand came to
 var leak := ""  # what it gave away
-var sure := false  # the menu has asked once before throwing the match away
+var sure := ""  # the entry of the menu that has asked once, before throwing the match away
 var hand := ""  # the weapon picked from the chips; none: missile on a cell, radar on the edge
 var chips := {}  # weapon -> its button, with the shots left
 var chip_row := HFlowContainer.new()
@@ -208,27 +210,43 @@ func _fill_menu() -> void:
 	menu.add("free", "Partita libera", leave.call(free_screen.show))
 	menu.add("campaign", "Torna alla campagna", leave.call(_continue))
 	menu.gap()
-	menu.add("restart", "", func():
-		if not sure:
-			sure = true
-			menu.entries.restart.text = "Sicuro? Tocca ancora"
-			menu.entries.restart.add_theme_color_override("font_color", WARNING)
-			return
-		menu.turn(false)
-		_start_over())
+	menu.add("resign", "", _ask_twice.bind("resign", _resign))
+	menu.add("restart", "", _ask_twice.bind("restart", _start_over))
 	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
 	menu.add("back", "Indietro", menu.read.bind(false))
-	menu.opened.connect(func(): sure = false; _name_entries())
+	menu.opened.connect(func(): sure = ""; _name_entries())
 	menu.read(false)
 
 
 func _name_entries() -> void:
 	menu.entries.sound.text = "Suono: no" if feel.muted else "Suono: sì"
 	menu.show_entry("campaign", level < 0)
-	menu.show_entry("restart", phase == Phase.PLACE or phase == Phase.PLAY)  # once it is over, the button below goes on
-	if not sure:
-		menu.entries.restart.text = "Arrenditi"
-		menu.entries.restart.remove_theme_color_override("font_color")
+	for key in LEAVE:  # before the first shot there is nothing to leave; once it is over, the button below goes on
+		menu.show_entry(key, phase == Phase.PLAY)
+		menu.entries[key].text = "Sicuro? Tocca ancora" if sure == key else LEAVE[key]
+		if sure == key:
+			menu.entries[key].add_theme_color_override("font_color", WARNING)
+		else:
+			menu.entries[key].remove_theme_color_override("font_color")
+
+
+## The first tap only asks.
+func _ask_twice(key: String, action: Callable) -> void:
+	if sure != key:
+		sure = key
+		_name_entries()
+		return
+	menu.turn(false)
+	action.call()
+
+
+## The match is lost, and shows where the enemy was. Starting over, instead, tells nothing.
+func _resign() -> void:
+	if phase == Phase.PLAY:
+		_put_away()
+		_zoom_away()
+		m.resign(_viewer())
+		_finish("")
 
 
 ## The rose lies in the header; in landscape, where there is none, in the corner.
@@ -241,11 +259,6 @@ func _say(text: String) -> void:
 	if m and phase == Phase.PLAY and players[1].ai and _low(0) != "":
 		text += "\n" + _low(0)
 	status.text = "\n".join(Array(text.split("\n", false)).map(func(line): return "[color=#%s]%s[/color]" % [Style.RED.to_html(false), line] if line.begins_with("Nemico:") or line.begins_with("Ti ") else line))
-
-
-func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
-		target_view.wake()
 
 
 ## Picks the campaign up from where the save left it.
@@ -328,7 +341,7 @@ func _on_restart() -> void:
 
 ## Throws away the match in progress and starts it again.
 func _start_over() -> void:
-	if level >= 0 and phase in [Phase.PLACE, Phase.PLAY]:
+	if level >= 0 and phase == Phase.PLAY:
 		campaign.keep({})
 	_on_restart()
 
@@ -403,7 +416,6 @@ func _on_ready() -> void:
 		_keep()
 		note = ""
 		_say("")
-		target_view.wake()
 		_refresh()
 
 
@@ -414,6 +426,7 @@ func _put_away() -> void:
 	hand = ""
 	target_view.aim = BoardView.NO_AIM
 	target_view.first = BoardView.NO_AIM
+	target_view.show_where("")
 
 
 ## A weapon that needs it goes in hand, or back; the others just say what they do.
@@ -424,7 +437,8 @@ func _on_chip(weapon: String) -> void:
 		hand = weapon
 	else:
 		note = Armory.HINT.get(weapon, "")
-		target_view.show_where({"missile": "cells", "radar": "edges"}.get(weapon, ""))
+	if take or weapon in ["missile", "radar"]:
+		target_view.show_where("edges" if weapon in ["radar", "rocket"] else "cells")
 	_refresh()
 
 
@@ -537,9 +551,9 @@ func _after_move(message: String) -> void:
 		_refresh()
 		var now := m
 		await get_tree().create_timer(REPLY).timeout  # your shot first: thinking freezes the picture for a moment
-		if m == now:
+		if m == now and not m.is_over():  # nobody gave up in the meantime
 			await _zoom_in()
-		if m == now:
+		if m == now and not m.is_over():
 			_after_move(_fire(next.ai.choose(m.arsenal(m.turn))) + ("\n" + message if message != "" else ""))
 			_zoom_out()
 	elif players[1].ai == null:
@@ -690,11 +704,18 @@ func _fleet(side: int) -> Array:
 func _show_place() -> void:
 	var first := 0
 	for place in EXPEDITIONS if level >= 0 else []:
-		if level < first + place[1]:
-			header.show_sky(place[0], level - first + 1, place[1], level)
+		if level < first + place[1].size():
+			header.show_sky(place[0], level - first + 1, place[1].size(), level)
+			_light(place[1][level - first])
 			return
-		first += place[1]
-	header.show_sky("Cielo libero", 0, 0, hash(m.to_dict().seed))
+		first += place[1].size()
+	header.show_sky("Cielo libero", 0, 0, hash(m.rng_seed))
+	_light(BoardView.CloudDeck.HOURS.keys()[hash(m.rng_seed) % BoardView.CloudDeck.HOURS.size()])  # another match, another hour
+
+
+func _light(hour: String) -> void:
+	for view in [target_view, own_view, zoom_view]:
+		view.light(hour)
 
 
 ## The side whose screen we are showing: always the human against the AI. With two players, at the
@@ -816,6 +837,8 @@ func _verdict() -> String:
 func _why() -> String:
 	var you: bool = players[1 - m.winner].name == "Tu"
 	var who: String = "Il nemico" if players[1 - m.winner].ai else players[1 - m.winner].name
+	if m.defeat() == "resigned":
+		return "Hai alzato bandiera bianca." if you else "%s ha alzato bandiera bianca." % who
 	if m.defeat() == "sunk":
 		return "La tua flotta è stata abbattuta." if you else "%s ha perso tutta la flotta." % who
 	var down := m.wasted(1 - m.winner)

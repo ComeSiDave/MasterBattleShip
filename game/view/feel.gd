@@ -15,7 +15,7 @@ const SOUNDS := {
 	"win": preload("res://assets/win.wav"),
 	"lose": preload("res://assets/lose.wav"),
 }
-const SHIVER := {"hit": 40, "parried": 25, "sunk": 140}  # milliseconds
+const SHIVER := {"tap": 15, "hit": 40, "parried": 25, "sunk": 140}  # milliseconds
 
 var muted := false
 var players := {}
@@ -38,6 +38,8 @@ func _enter_tree() -> void:
 
 func play(key: String) -> void:
 	if not muted:
+		if key == "tap":
+			players[key].pitch_scale = randf_range(0.88, 1.15)  # paper never crumples twice the same way
 		players[key].play()
 	if SHIVER.has(key):
 		Input.vibrate_handheld(SHIVER[key])
