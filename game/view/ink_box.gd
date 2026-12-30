@@ -2,13 +2,14 @@ extends StyleBox
 ## What a button stands on. The one rule of the whole interface: what is raised can be touched, what is flat is only to be read.
 ## The relief is an engraved plate, printed on the chart like the cartouche: see design/bozze/targhette.py.
 
-enum { RAISED, MAIN, SUNK, HELD, OFF, FLAT }
+enum { RAISED, MAIN, SUNK, HELD, OFF, FLAT, TAG }
 const PLAQUES := {
 	RAISED: preload("res://assets/plaque_raised.png"),
 	MAIN: preload("res://assets/plaque_main.png"),
 	SUNK: preload("res://assets/plaque_sunk.png"),
 	HELD: preload("res://assets/plaque_held.png"),
 	OFF: preload("res://assets/plaque_raised.png"),
+	TAG: preload("res://assets/plaque_tag.png"),  # brings its own paper and ink: it lies on the clouds, not on the chart
 }
 const SCALE := 3.0  # pixels of a plate in a unit
 const MARGIN := 8.0  # around the plate, for its shadow
@@ -38,6 +39,8 @@ func _draw(item: RID, rect: Rect2) -> void:
 		return
 	var plaque: Texture2D = PLAQUES[kind]
 	var ink := Color(CHOSEN if kind == HELD else INK, 0.35 if kind == OFF else 0.92)
+	if kind == TAG:
+		ink = Color.WHITE
 	var box := rect.grow(MARGIN - 2)
 	var half := box.size / 2
 	for corner in [Vector2.ZERO, Vector2.RIGHT, Vector2.DOWN, Vector2.ONE]:

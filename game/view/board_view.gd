@@ -15,6 +15,7 @@ const INK := Style.INK
 const CREAM := Style.CREAM
 const FONT := Style.TYPE
 const Armory := preload("res://view/armory.gd")
+const InkBox := preload("res://view/ink_box.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
 const LAND := preload("res://view/land.gdshader")
 const CLOUDS := preload("res://view/clouds.gdshader")
@@ -80,6 +81,7 @@ var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
 var deck := CloudDeck.new()
 var weapons: Array = []  # of each ship of the board, for its look
+var slip_box := InkBox.new(InkBox.TAG)
 var tags := {}  # ship -> [weapon, short text] on a paper slip
 var rays: Array = []  # {in, out: Vector2i in the margin, dir, away: Vector2 it starts and leaves with, n: number, echo: steps or -1 if trapped, path: cells, rocket: whether it is a rocket}; a lookout ray has `in` on the board
 var parried := {}  # cells where the flak stopped a shot: a ship is there, still whole
@@ -494,20 +496,22 @@ func _draw_smoke(cell: PackedInt32Array, zoom: float, tint: Color) -> void:
 	_draw_book(self, SMOKE, frame, c, zoom, tint)
 
 
-## A slip of paper with the symbol of the weapon and the shots left.
+## A small engraved plate, like the buttons, with the symbol of the weapon and the shots left.
 func _draw_tag(ship, weapon: String, text: String) -> void:
 	var size := maxi(15, int(cell_size * 0.62))  # legible on the small board too
-	var side := size * 1.16
+	var side := size * 1.24
 	var words := FONT.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
-	var area := Vector2(side * 1.15 + words + (cell_size * 0.12 if text != "" else 0.0), side)
+	var area := Vector2(side * 1.24 + words, side)
 	var c := (_center(ship.cells[0]) + _center(ship.cells[-1])) / 2
 	if ship.cells.size() == 1:
 		c.y += cell_size * 0.75  # it would hide a balloon altogether
 	var slip := Rect2(c - area / 2, area)
-	draw_rect(slip, CREAM)
-	draw_rect(slip, INK, false, 1.0)
-	draw_texture_rect(Armory.ICONS[weapon], Rect2(slip.position + Vector2(side * 0.12, side * 0.05), Vector2.ONE * side * 0.9), false)
-	draw_string(FONT, slip.position + Vector2(side * 1.08, side / 2 + FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, INK)
+	var k := side / 44.0  # the plate is cut for a tag this high
+	draw_set_transform(slip.position, 0.0, Vector2.ONE * k)
+	draw_style_box(slip_box, Rect2(Vector2.ZERO, slip.size / k))
+	draw_set_transform(Vector2.ZERO)
+	draw_texture_rect(Armory.ICONS[weapon], Rect2(slip.position + Vector2(side * 0.17, side * 0.11), Vector2.ONE * side * 0.78), false)
+	draw_string(FONT, slip.position + Vector2(side * 1.02, side / 2 + FONT.get_ascent(size) * 0.36), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, INK)
 
 
 ## A ship is here, but the flak stopped the shot.
