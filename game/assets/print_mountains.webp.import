@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://chufopfufjr13"
-path="res://.godot/imported/plate_salvo.png-6d55aefec40be5a2ff9e844440f78841.ctex"
+uid="uid://b65tec7d650ds"
+path="res://.godot/imported/print_mountains.webp-56f5063e7af716dcb90c8327dd1d5a62.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/plate_salvo.png"
-dest_files=["res://.godot/imported/plate_salvo.png-6d55aefec40be5a2ff9e844440f78841.ctex"]
+source_file="res://assets/print_mountains.webp"
+dest_files=["res://.godot/imported/print_mountains.webp-56f5063e7af716dcb90c8327dd1d5a62.ctex"]
 
 [params]
 

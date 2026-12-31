@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c5iks6j8x0rvt"
-path="res://.godot/imported/plate_radar.png-4c1db9bab5cc7dfafbad331b8efa3bb6.ctex"
+uid="uid://c0qfx8gigrh6v"
+path="res://.godot/imported/print_warship.webp-74f0f9416f4bdac80635758740b9d8a7.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/plate_radar.png"
-dest_files=["res://.godot/imported/plate_radar.png-4c1db9bab5cc7dfafbad331b8efa3bb6.ctex"]
+source_file="res://assets/print_warship.webp"
+dest_files=["res://.godot/imported/print_warship.webp-74f0f9416f4bdac80635758740b9d8a7.ctex"]
 
 [params]
 

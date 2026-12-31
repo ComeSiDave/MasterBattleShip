@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://d36nvfyectlln"
-path="res://.godot/imported/etch_ship.png-5b37525e5b55a52f3ba698b95ed0731f.ctex"
+uid="uid://c0upgntvrfsir"
+path="res://.godot/imported/print_monster.webp-4355e4d5a19f41fff3df683adf3689be.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/etch_ship.png"
-dest_files=["res://.godot/imported/etch_ship.png-5b37525e5b55a52f3ba698b95ed0731f.ctex"]
+source_file="res://assets/print_monster.webp"
+dest_files=["res://.godot/imported/print_monster.webp-4355e4d5a19f41fff3df683adf3689be.ctex"]
 
 [params]
 

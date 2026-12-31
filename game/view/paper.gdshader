@@ -42,7 +42,7 @@ void fragment() {
 		float open = hole(at, at + far);
 		float fray = open + 6.0 * noise(at / 14.0) + 3.0 * noise(at / 4.0);
 		COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * vec3(0.80, 0.64, 0.46), 1.0 - smoothstep(1.0, 17.0, fray));  // browned with age
-		COLOR.rgb = mix(COLOR.rgb, vec3(0.17, 0.10, 0.06), 0.9 * (1.0 - smoothstep(0.8, 3.0, open + 1.6 * noise(at / 7.0))));  // the dark is the very edge: nothing lies past it
+		COLOR.rgb = mix(COLOR.rgb, vec3(0.42, 0.28, 0.16), 0.85 * (1.0 - smoothstep(0.8, 3.0, open + 1.6 * noise(at / 7.0))));  // the dark is the very edge: nothing lies past it
 		COLOR.a = smoothstep(-0.7, 0.7, open) * step(0.5, rip);
 	}
 }

@@ -2,13 +2,13 @@
 
 importer="font_data_dynamic"
 type="FontFile"
-uid="uid://b828nsrrlfng7"
-path="res://.godot/imported/Fondamento-Italic.ttf-fdf052fd501fcfb4f763ac4bc269fb74.fontdata"
+uid="uid://do338g8rto104"
+path="res://.godot/imported/ChartPen-Italic.ttf-31b41a7d4c49a117eb8117de80949de9.fontdata"
 
 [deps]
 
-source_file="res://assets/Fondamento-Italic.ttf"
-dest_files=["res://.godot/imported/Fondamento-Italic.ttf-fdf052fd501fcfb4f763ac4bc269fb74.fontdata"]
+source_file="res://assets/ChartPen-Italic.ttf"
+dest_files=["res://.godot/imported/ChartPen-Italic.ttf-31b41a7d4c49a117eb8117de80949de9.fontdata"]
 
 [params]
 

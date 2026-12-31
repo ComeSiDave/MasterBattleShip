@@ -1,22 +1,22 @@
 extends Control
-## The compass rose is the menu: it sways like a needle until it is known, or when there is no other way on. A tap tears the chart open around it, down to the entries. Tap the rose or outside to close it.
+## The compass rose is the menu: after a while without a touch it sways in the wind like a needle. A tap tears the chart open around it, down to the entries. Tap the rose or outside to close it.
 
-const Feel := preload("res://view/feel.gd")
 const Style := preload("res://view/style.gd")
 signal opened
 
-const TIME := 0.8  # seconds to tear the chart open
+const TIME := 0.9  # seconds to tear the chart open
 const ROSE := 100.0
 const INK := 0.76  # of the rose, see print.gdshader; under the finger it is darker
-const PULLS := 3.0  # paper gives way a bit at a time
-const SWING := 5.0  # seconds between one swing of the needle and the next
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
+const SWING := 5.0  # seconds between one gust on the needle and the next
+const IDLE := 5.0  # seconds without a touch before the wind takes it
+const REST := 1.0  # seconds it takes to come to rest
+const WIND := Vector2(0.64, -0.77)  # as on the clouds, see CloudDeck.WIND
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, resta solo una freccia. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
 
 var rose := TextureButton.new()
 var hub := Vector2.ZERO
 var clock := 0.0
-var known := false  # it has been opened once, on this device
-var needed := false  # the way on is in here
+var idle := 0.0  # seconds since the last touch
 var life := 0.0  # how much the needle moves, 0 to 1
 var veil := ColorRect.new()
 var sheet := ColorRect.new()
@@ -29,8 +29,6 @@ var tween: Tween
 
 
 func _init() -> void:
-	var saved := ConfigFile.new()
-	known = saved.load(Feel.SETTINGS) == OK and saved.get_value("menu", "known", false)
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	veil.color = Color(Style.INK, 0.55)
@@ -79,14 +77,22 @@ func gap() -> void:
 	box.add_child(room)
 
 
-## Like the needle of a compass, and now and then it swings. Otherwise it lies still.
+func _input(_event: InputEvent) -> void:
+	idle = 0.0
+
+
+## Forgotten for a while, the needle is caught by the wind: each gust pushes it the way the clouds go, and it swings back.
 func _process(delta: float) -> void:
 	if open or tween and tween.is_running():
 		return
-	life = move_toward(life, 1.0 if needed or not known else 0.0, delta)
+	idle += delta
+	life = move_toward(life, 1.0 if idle > IDLE else 0.0, delta / REST)
 	clock = clock + delta if life > 0.0 else 0.0
 	var since := fmod(clock, SWING)
-	rose.rotation = life * (0.04 * sin(clock * TAU / SWING) + 0.55 * exp(-1.5 * since) * sin(since * 5.0))
+	var gust := smoothstep(0.0, 0.5, since) * exp(-0.9 * since)
+	var much := smoothstep(0.0, 1.0, life)
+	rose.rotation = much * (0.05 * sin(clock * TAU / SWING) + gust * (0.35 + 0.6 * sin(since * 4.5)))  # clockwise first: the wind blows to the right
+	rose.position = hub - rose.size / 2 + WIND * much * 5.0 * gust
 
 
 func _press() -> void:
@@ -107,9 +113,6 @@ func turn(on: bool) -> void:
 	if on:
 		read(false)  # before it counts as open, or it would show at full length for a moment
 		opened.emit()
-		if not known:
-			known = true
-			Feel.remember("menu", "known", true)
 		_tear(0.0)
 	open = on
 	veil.show()
@@ -117,6 +120,7 @@ func turn(on: bool) -> void:
 	if tween:
 		tween.kill()
 	tween = create_tween().set_parallel()
+	rose.position = hub - rose.size / 2
 	tween.tween_property(rose, "rotation", TAU if on else 0.0, TIME).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT if on else Tween.EASE_IN)
 	tween.tween_property(veil, "modulate:a", 1.0 if on else 0.0, TIME).from(0.0 if on else 1.0)
 	tween.tween_method(_tear, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME)
@@ -144,7 +148,7 @@ func read(on: bool) -> void:
 		_tear.call_deferred(1.0)
 
 
-## The chart gives way around the rose, in a few pulls, down to the sheet below.
+## The chart gives way around the rose, down to the sheet below.
 func _tear(t: float) -> void:
 	var screen := get_viewport_rect().size
 	var wide := minf(screen.x - 4, 640 if help.visible else 440)
@@ -155,8 +159,7 @@ func _tear(t: float) -> void:
 	box.size = Vector2(wide - 68, 0)
 	sheet.size = Vector2(wide, minf(box.get_combined_minimum_size().y + head + 36, screen.y - top - 6))
 	var from := hub - sheet.position
-	var pull := (floorf(t * PULLS) + smoothstep(0.0, 0.7, fmod(t * PULLS, 1.0))) / PULLS
-	var rip := pow(pull, 1.4) * 1.5 * sheet.size.length()
+	var rip := (0.35 * t + 0.65 * t * t * (3.0 - 2.0 * t)) * 1.5 * sheet.size.length()
 	for entry: Control in box.get_children():  # each one shows once the tear is past it
 		var area := Rect2(box.position + entry.position, entry.size)
 		var far := maxf(from.distance_to(area.end), from.distance_to(Vector2(area.position.x, area.end.y)))

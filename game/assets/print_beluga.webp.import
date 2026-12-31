@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c4tl1q5hawqbs"
-path="res://.godot/imported/plate_flak.png-b8fda0d496a8e275bb99914e1b55f427.ctex"
+uid="uid://njqyh343k5xr"
+path="res://.godot/imported/print_beluga.webp-0285eb4563ca2f5889240262c21161f8.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/plate_flak.png"
-dest_files=["res://.godot/imported/plate_flak.png-b8fda0d496a8e275bb99914e1b55f427.ctex"]
+source_file="res://assets/print_beluga.webp"
+dest_files=["res://.godot/imported/print_beluga.webp-0285eb4563ca2f5889240262c21161f8.ctex"]
 
 [params]
 

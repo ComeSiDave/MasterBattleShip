@@ -1,13 +1,9 @@
 extends Control
-## The head of the chart: an old engraving, the name of the place in its cartouche with the skies of the journey, and room for the compass rose, which is the menu.
+## The head of the chart: the name of the place in its cartouche with the skies of the journey, and room for the compass rose, which is the menu.
 
 const Style := preload("res://view/style.gd")
 const CARTOUCHE := preload("res://assets/etch_cartouche.png")
 const ROSES := [preload("res://assets/rose_0.png"), preload("res://assets/rose_1.png"), preload("res://assets/rose_2.png"), preload("res://assets/rose_3.png")]
-const ART := {
-	"warship": preload("res://assets/etch_warship.png"), "monster": preload("res://assets/etch_monster.png"), "caravel": preload("res://assets/etch_caravel.png"),
-	"ship": preload("res://assets/etch_ship.png"), "beluga": preload("res://assets/etch_beluga.png"), "mountains": preload("res://assets/etch_mountains.png"),
-}
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
 const WIDTH := 440.0
 const HEIGHT := 112.0
@@ -16,7 +12,6 @@ const HUB := Vector2(376, 56)  # the middle of the rose: the rays of the paper s
 var place := ""
 var now := 0  # the sky being played, from 1
 var skies := 0  # how many the journey has; 0 for a free match
-var art: Texture2D = ART.warship
 var rose: Texture2D = ROSES[0]
 
 
@@ -28,18 +23,16 @@ func _init() -> void:
 	material = Style.worn()
 
 
-## `salt` picks the rose and the engraving, so that every sky has its own.
+## `salt` picks the rose, so that every sky has its own.
 func show_sky(p_place: String, p_now: int, p_skies: int, salt: int) -> void:
 	place = p_place
 	now = p_now
 	skies = p_skies
-	art = ART.values()[salt % ART.size()]
 	rose = ROSES[salt % ROSES.size()]
 	queue_redraw()
 
 
 func _draw() -> void:
-	_fit(art, Rect2(8, 4, 104, 106))
 	_fit(CARTOUCHE, Rect2(111, -2, 212, 116))
 	var middle := Vector2(217, 67 if skies > 0 else 76)
 	var size := 20

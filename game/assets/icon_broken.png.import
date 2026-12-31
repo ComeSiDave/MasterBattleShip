@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://d2lpadrmfl5p5"
-path="res://.godot/imported/plate_listener.png-740d23c697a6170f7de5300db3b1af04.ctex"
+uid="uid://bls62rbptlp2u"
+path="res://.godot/imported/icon_broken.png-33e2647c096b57c2dfe40b0829b3aecb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/plate_listener.png"
-dest_files=["res://.godot/imported/plate_listener.png-740d23c697a6170f7de5300db3b1af04.ctex"]
+source_file="res://assets/icon_broken.png"
+dest_files=["res://.godot/imported/icon_broken.png-33e2647c096b57c2dfe40b0829b3aecb.ctex"]
 
 [params]
 

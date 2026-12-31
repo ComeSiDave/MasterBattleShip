@@ -12,21 +12,23 @@ const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
 const Feel := preload("res://view/feel.gd")
 const FreeScreen := preload("res://view/free_screen.gd")
+const Engraving := preload("res://view/engraving.gd")
 const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
 const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
+const Tip := preload("res://view/tip.gd")
 const TripsScreen := preload("res://view/trips_screen.gd")
-const RULES := preload("res://data/default_rules.tres")  # the shots of every ship, for the cards
-const BOARD := 12 * BoardView.CELL  # the longest side of a full-size board, frame included
-const ORIENTATIONS := [[1, 0], [0, 1], [1, 1], [1, -1]]
-const ORIENTATION_NAMES := ["orizzontale", "verticale", "diagonale verso il basso", "diagonale verso l'alto"]
+const RULES := preload("res://data/default_rules.tres")
+const BOARD := 440  # the longest side of a full-size board, frame included: the whole width of a phone
+const TURNS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(1, 1), Vector2i(0, 1), Vector2i(1, -1)]  # the ways a ship can lie, one tap after the other
+const HOLD := 0.4  # seconds a finger stays on a weapon before it tells how to use it
+const EDGE := ["radar", "rocket"]  # weapons that start from the edge
 
 const LANDSCAPE := Vector2i(1152, 648)
 const PORTRAIT := Vector2i(440, 790)  # one full board across; the height left over goes to the own board
-const PORTRAIT_USED := 592  # height of everything but the own board, in portrait
-const PLACE_USED := 338  # the same while placing the fleet
-const OWN_MAX := 264  # longest side of the own board: leaves room for the texts beside the own board
+const PORTRAIT_USED := 616  # height of everything but the own board, in portrait
+const OWN_MAX := 204  # longest side of the own board: a tap makes it large
 
 const LEAVE := {"resign": "Arrenditi", "restart": "Ricomincia"}  # the two ways out of a match
 const WARNING := Style.RED
@@ -44,7 +46,6 @@ var m: Match
 var players: Array = []  # {name, ai}: who plays side 0 and side 1
 var placing := 0
 var phase := Phase.PLACE
-var orientation := 0
 
 var target_view := BoardView.new()
 var own_view := BoardView.new()
@@ -62,7 +63,12 @@ var leak := ""  # what it gave away
 var sure := ""  # the entry of the menu that has asked once, before throwing the match away
 var hand := ""  # the weapon picked from the chips; none: missile on a cell, radar on the edge
 var chips := {}  # weapon -> its button, with the shots left
-var chip_row := HFlowContainer.new()
+var chip_row := HBoxContainer.new()
+var chip_scroll := ScrollContainer.new()  # more than two weapons slide sideways
+var holding := ""  # the weapon under the finger
+var told := false  # and whether it has already said how it is used
+var tip := Tip.new()
+var engraving := Engraving.new()
 var feel := Feel.new()
 var root := VBoxContainer.new()
 var paper := ColorRect.new()
@@ -74,7 +80,6 @@ var status := RichTextLabel.new()  # two inks: red for what the enemy does
 var why := Label.new()  # why the match ended
 var boards := BoxContainer.new()
 var place_bar: Control
-var rotate_button := Button.new()
 var ready_button := Button.new()
 var overlay := Button.new()
 var fleet_screen := FleetScreen.new()
@@ -88,6 +93,7 @@ func _ready() -> void:
 	paper.material = Style.paper()
 	paper.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(paper)
+	add_child(engraving)
 	root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	root.alignment = BoxContainer.ALIGNMENT_CENTER
 	add_child(root)
@@ -105,10 +111,7 @@ func _ready() -> void:
 	root.add_child(status)
 
 	place_bar = _row(root)
-	rotate_button.pressed.connect(func(): orientation = (orientation + 1) % ORIENTATIONS.size(); _refresh())
-	place_bar.add_child(rotate_button)
 	_button(place_bar, "Rimescola", func(): m.place_random(placing); _refresh())
-	_button(place_bar, "Svuota", func(): m.clear_fleet(placing); _refresh())
 	ready_button.text = "Pronto"
 	ready_button.pressed.connect(_on_ready)
 	place_bar.add_child(ready_button)
@@ -131,10 +134,15 @@ func _ready() -> void:
 	own_side.add_theme_constant_override("separation", 3)
 	own_title.reparent(own_side)
 	own_side.add_child(ledger)
-	chip_row.alignment = FlowContainer.ALIGNMENT_CENTER
-	chip_row.add_theme_constant_override("h_separation", 6)
-	chip_row.add_theme_constant_override("v_separation", 6)
-	own_side.add_child(chip_row)
+	chip_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	chip_row.size_flags_horizontal = SIZE_EXPAND_FILL
+	chip_row.add_theme_constant_override("separation", 6)
+	chip_row.mouse_filter = MOUSE_FILTER_PASS
+	chip_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	chip_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER
+	chip_scroll.scroll_deadzone = int(Feel.SLIP)
+	chip_scroll.add_child(chip_row)
+	own_side.add_child(chip_scroll)
 	for weapon in Armory.NAMES:
 		var chip := _button(chip_row, "", _on_chip.bind(weapon))
 		chip.toggle_mode = true
@@ -143,10 +151,13 @@ func _ready() -> void:
 		chip.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		chip.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
 		chip.add_theme_constant_override("h_separation", 0)
-		chip.custom_minimum_size = Vector2(50, 66)
+		chip.custom_minimum_size = Vector2(78, 88)
+		chip.add_theme_font_size_override("font_size", 21)
+		chip.mouse_filter = MOUSE_FILTER_PASS  # the drags go on to the scroll
+		chip.button_down.connect(_hold.bind(weapon))
+		chip.button_up.connect(func(): holding = "")
 		chip.add_theme_font_override("font", Style.TYPE)
-		if weapon in ["lookout", "rocket", "salvo"]:
-			Style.held(chip)
+		Style.held(chip)
 		chips[weapon] = chip
 	restart_button.pressed.connect(_on_restart)
 	restart_button.custom_minimum_size = Vector2(220, 58)
@@ -162,13 +173,18 @@ func _ready() -> void:
 	target_view.foe = true
 	target_view.cell_pressed.connect(_on_target)
 	target_view.edge_pressed.connect(func(start, dir):
-		if hand in ["", "rocket"]:  # half way through another weapon, the edge would be a slip of the finger
-			_human_move({"weapon": "rocket" if hand == "rocket" else "radar", "start": start, "dir": dir})
+		if hand == "" or hand in EDGE:  # half way through another weapon, the edge would be a slip of the finger
+			_human_move({"weapon": "radar" if hand == "" else hand, "start": start, "dir": dir})
 		else:
-			feel.play("no"))
+			_not_there())
 	target_view.arrow_pressed.connect(func(dir):
 		_human_move({"weapon": "lookout", "cell": PackedInt32Array([target_view.aim.x, target_view.aim.y]), "dir": dir}))
-	own_view.cell_pressed.connect(_on_place)
+	own_view.ship_tapped.connect(_turn_ship)
+	own_view.ship_dropped.connect(_drop_ship)
+	own_view.fits = func(i, by): return _lay(_moved(i, by), false)
+	own_view.watched.connect(_zoom_in)
+	for view in [target_view, own_view, zoom_view]:
+		view.stroked.connect(func(): if hand == "": feel.breeze())
 
 	var style := StyleBoxFlat.new()
 	style.bg_color = BoardView.INK
@@ -189,6 +205,7 @@ func _ready() -> void:
 	zoom_tap.hide()
 	zoom_view.set_process(false)
 	trips.chosen.connect(func(trip): trips.hide(); campaign.set_out(trip); _continue())
+	add_child(tip)
 	add_child(trips)  # below the menu: the rose can be touched there too
 	_fill_menu()
 	add_child(menu)
@@ -284,8 +301,7 @@ func _continue() -> void:
 
 ## Asks first: it throws the old campaign away.
 func _new_campaign() -> void:
-	var items := Campaign.START.map(func(s): return {"ship": s, "text": _card(s), "free": false})
-	fleet_screen.open("Nuova campagna", "[color=#%s]La campagna in corso va persa.[/color]\nRicominci dal livello 1 con queste navi.\n\n" % Style.RED.to_html(false) + _briefing(0), items, 0, 0, "Cancella e riparti", true)
+	fleet_screen.open("Nuova campagna", func(_n): return "La campagna in corso va persa", [["La mia flotta", _shown(Campaign.START, "flying")]], 0, 0, "Riparti", true)
 	if await fleet_screen.closed != null:
 		campaign.restart()
 	_continue()
@@ -293,46 +309,40 @@ func _new_campaign() -> void:
 
 ## More ships at home than a battle can hold: choose who flies.
 func _show_pick() -> void:
-	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s), "free": true})
-	fleet_screen.open("Chi parte?", "Hai %d navi: in volo ne vanno al massimo %d. Le altre restano al sicuro.\n\n%s" % [items.size(), RULES.MAX_FLYING, _briefing(campaign.level)], items, RULES.MAX_FLYING, 1, "Livello %d" % (campaign.level + 1))
+	var all := campaign.ships.size()
+	fleet_screen.open(_where(campaign.level), func(n): return "In volo %d/%d   A terra %d" % [n, RULES.MAX_FLYING, all - n], [["Chi parte?", _shown(campaign.ships, "", true)]], RULES.MAX_FLYING, 1, "Avanti")
 	_then(campaign.pick)
 
 
 ## Who came home, who did not, and what the enemy left behind.
 func _show_repairs() -> void:
-	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, ancora in volo", "free": false})
-	items += campaign.lost.map(func(s): return {"ship": s, "text": _card(s) + "\nTua, abbattuta: ripara", "free": true})
-	items += campaign.spoils.map(func(s): return {"ship": s, "text": _card(s) + "\nNemica: cattura", "free": true})
-	var n: int = Campaign.REPAIRS[level]
-	var text := "Sono tornate tutte. In premio, una nave nemica entra nella tua flotta: quale?" if level == 0 else "Puoi recuperare %d navi, tue o nemiche. Quelle che lasci qui non tornano." % n
-	var trip := Campaign.trip_of(level)
-	if Campaign.trip_of(level + 1) == trip:
-		fleet_screen.open("Livello %d vinto!" % (level + 1), text + "\n\n" + _briefing(level + 1), items, n, 0, "Livello %d" % (level + 2))
-	else:
-		fleet_screen.open("%s è tua!" % Campaign.EXPEDITIONS[trip][0], text, items, n, 0, "Alle spedizioni")
-	_then(func(picked): campaign.repair(picked.map(func(i): return items[i].ship)))
+	var home := campaign.ships.size()
+	var items := campaign.ships + campaign.lost + campaign.spoils
+	var n: int = mini(Campaign.REPAIRS[level], campaign.lost.size() + campaign.spoils.size())
+	var numbers := func(picked): return "In volo %d   Abbattute %d   Riparazioni %d" % [home, campaign.lost.size(), n - picked]
+	fleet_screen.open(_where(level), numbers, [["La mia flotta", _shown(campaign.ships, "flying") + _shown(campaign.lost, "broken", true)], ["Flotta nemica", _shown(campaign.spoils, "", true)]], n, 0, "Avanti")
+	_then(func(picked): campaign.repair(picked.map(func(i): return items[i])))
 
 
 func _show_victory() -> void:
-	var items := campaign.ships.map(func(s): return {"ship": s, "text": _card(s) + "\nTornata a casa", "free": false})
-	fleet_screen.open("Hai vinto, bravo!", "Tutti i livelli sono tuoi. Queste navi hanno finito la campagna con te.", items, 0, 0, "Alle spedizioni")
+	fleet_screen.open("Hai vinto!", func(_n): return "In volo %d" % campaign.ships.size(), [["La mia flotta", _shown(campaign.ships, "flying")]], 0, 0, "Avanti")
 	_then(campaign.go_home.unbind(1))
+
+
+func _shown(ships: Array, state: String, free := false) -> Array:
+	return ships.map(func(s): return {"ship": s, "state": state, "free": free})
+
+
+## The place of a level and how far along the expedition it is.
+func _where(l: int) -> String:
+	var trip := Campaign.trip_of(l)
+	return "%s %d/%d" % [Campaign.EXPEDITIONS[trip][0], l - Campaign.first_level(trip) + 1, Campaign.EXPEDITIONS[trip][1].size()]
 
 
 ## What to do when the screen closes; then the campaign goes on.
 func _then(action: Callable) -> void:
 	action.call(await fleet_screen.closed)
 	_continue()
-
-
-func _card(ship: Dictionary) -> String:
-	var shots: Dictionary = RULES.loadout(ship.length, ship.weapon)
-	return "%s\n%s" % ["Mongolfiera, devia il radar" if ship.length == 1 else "Nave %s da %d" % [Armory.NAMES[ship.weapon], ship.length], " · ".join(shots.keys().map(func(w): return "%d %s" % [shots[w], "missili" if w == "missile" else Armory.NAMES[w]]))]
-
-
-func _briefing(i: int) -> String:
-	var l: Resource = Campaign.LEVELS[i]
-	return "Livello %d, %s: cielo %d per %d, %d navi nemiche.\n%s" % [i + 1, l.title, l.size[0], l.size[1], l.enemy_fleet.size(), l.story]
 
 
 func _new_game() -> void:
@@ -367,7 +377,7 @@ func _resume(d: Dictionary) -> void:
 		else:
 			players[1].ai.overhear(e)
 	phase = Phase.PLAY
-	note = "Partita ripresa: tocca a te"
+	note = "Tocca a te"
 	_say("")
 	_refresh()
 	target_view.settle()
@@ -403,15 +413,51 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 
 # --- Placement ---
 
-func _on_place(cell: PackedInt32Array) -> void:
-	if phase != Phase.PLACE or m.fleet_ready(placing):
-		return
-	if not m.place_ship(placing, cell, PackedInt32Array(ORIENTATIONS[orientation])):
-		_say("Non c'entra o tocca un'altra nave.")
-		feel.play("no")
-		return
-	feel.play("tap")
+## How the fleet lies: [first cell, step] of each ship, in order.
+func _layout_now() -> Array:
+	return m.sides[placing].board.ships.map(func(s): return [_v(s.cells[0]), _v(s.cells[1]) - _v(s.cells[0]) if s.cells.size() > 1 else TURNS[0]])
+
+
+func _moved(i: int, by: Vector2i) -> Array:
+	var spots := _layout_now()
+	spots[i][0] += by
+	return spots
+
+
+## Tries a layout on a board of its own, and if it holds, and it is `for_good`, on the real one.
+func _lay(spots: Array, for_good := true) -> bool:
+	var fleet: Array = m.sides[placing].fleet
+	var draft := Match.Board.new(m.rules.size)
+	for i in spots.size():
+		if not draft.place_ship(_cell(spots[i][0]), _cell(spots[i][1]), fleet[i]):
+			return false
+	if for_good:
+		m.clear_fleet(placing)
+		for spot in spots:
+			m.place_ship(placing, _cell(spot[0]), _cell(spot[1]))
+	return true
+
+
+func _drop_ship(i: int, by: Vector2i) -> void:
+	feel.play("tap" if by == Vector2i.ZERO or _lay(_moved(i, by)) else "no")
 	_refresh()
+
+
+## Turns a ship around its middle to the next way it can lie there; if it is too close to something, it steps aside by a cell.
+func _turn_ship(i: int) -> void:
+	var spots := _layout_now()
+	var half: int = m.sides[placing].fleet[i] / 2
+	var now := TURNS.find(spots[i][1])
+	var middle: Vector2i = spots[i][0] + spots[i][1] * half
+	for aside in [Vector2i.ZERO, Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+		for k in range(1, TURNS.size()):
+			var way := TURNS[(maxi(now, 0) + k) % TURNS.size()]
+			spots[i] = [middle + aside - way * half, way]
+			if m.sides[placing].fleet[i] > 1 and _lay(spots):
+				feel.play("tap")
+				_refresh()
+				return
+	feel.play("no")
 
 
 func _on_ready() -> void:
@@ -439,26 +485,74 @@ func _put_away() -> void:
 	target_view.show_where("")
 
 
-## A weapon that needs it goes in hand, or back; the others just say what they do.
+## Kept under the finger, a weapon tells how it is used; a defence, what it does.
+func _hold(weapon: String) -> void:
+	holding = weapon
+	told = false
+	await get_tree().create_timer(HOLD).timeout
+	if holding == weapon and not told and not Feel.slid():
+		told = true
+		_tell(weapon)
+
+
+func _tell(weapon: String) -> void:
+	tip.say(chips[weapon].get_global_rect(), Armory.HOW.get(weapon, Armory.ABOUT[weapon]))
+
+
+## A weapon goes in hand, or back; the defences work by themselves and just say what they do.
 func _on_chip(weapon: String) -> void:
-	var take: bool = weapon in ["lookout", "rocket", "salvo"] and hand != weapon
+	if Feel.slid():  # it was scrolling
+		chips[weapon].set_pressed_no_signal(weapon == hand)
+		return
+	var take := hand != weapon or told
 	_put_away()
-	if take:
+	if Armory.DEFENCES.has(weapon):
+		if not told:
+			_tell(weapon)
+	elif take:
 		hand = weapon
-	else:
-		note = Armory.HINT.get(weapon, "")
-	if take or weapon in ["missile", "radar"]:
-		target_view.show_where("edges" if weapon in ["radar", "rocket"] else "cells")
+		note = ""
+		_point_out()
 	_refresh()
+
+
+func _point_out() -> void:
+	target_view.show_where("" if hand == "" else "edges" if hand in EDGE else "cells")
+
+
+## The weapon in hand does not strike there: the marks beat again where it does.
+func _not_there() -> void:
+	feel.play("no")
+	_point_out()
+
+
+## With a weapon that starts from the edge, a cell only shows its row and its column; then the last cell of either, or the edge beyond it, fires.
+func _cross(at: Vector2i) -> void:
+	var c := target_view.cross
+	var last := Vector2i(m.rules.size[0] - 1, m.rules.size[1] - 1)
+	var way := Vector2i.ZERO
+	if c != BoardView.NO_AIM and at != c:
+		if at.y == c.y and at.x in [0, last.x]:
+			way.x = 1 if at.x == 0 else -1
+		elif at.x == c.x and at.y in [0, last.y]:
+			way.y = 1 if at.y == 0 else -1
+	if way != Vector2i.ZERO:
+		_human_move({"weapon": hand, "start": _cell(at), "dir": _cell(way)})
+		return
+	target_view.cross = at
+	feel.play("tap")
+	target_view.queue_redraw()
 
 
 func _on_target(cell: PackedInt32Array) -> void:
 	var at := _v(cell)
 	if phase != Phase.PLAY or players[m.turn].ai != null:
 		return
-	if hand == "rocket" or m.sides[1 - m.turn].board.shots.has(cell):  # it starts from the edge; or already struck
+	if hand in EDGE:
+		_cross(at)
+	elif m.sides[1 - m.turn].board.shots.has(cell):
 		feel.play("no")
-	elif hand == "":
+	elif hand in ["", "missile"]:
 		_human_move({"weapon": "missile", "cell": cell})
 	elif hand == "lookout":
 		target_view.aim = at
@@ -475,19 +569,20 @@ func _human_move(move: Dictionary) -> void:
 	if phase != Phase.PLAY or players[m.turn].ai != null:
 		return
 	if m.arsenal(m.turn)[move.weapon] == 0:
-		note = "%s: colpi finiti" % Armory.NAMES[move.weapon].capitalize()
+		note = "Colpi finiti"
 		feel.play("no")
 		_refresh()
 		return
+	var before := m.commands.size()
 	var message := _fire(move)
-	if message != "":
+	if m.commands.size() > before:
 		_put_away()
 		note = message
 		_after_move(leak if players[1].ai else message)
 
 
 ## Plays a move for the side whose turn it is, tells that side's AI what it saw, and returns the
-## line for the status bar ("" if the match refused the move).
+## line for the status bar: "" when the chart already shows it all.
 func _fire(move: Dictionary) -> String:
 	var who: Dictionary = players[m.turn]
 	var e := m.play(move)
@@ -498,42 +593,34 @@ func _fire(move: Dictionary) -> String:
 	elif players[1].ai:
 		players[1].ai.overhear(e)
 	_sound(e)
-	leak = "Scoperta una tua linea" if players[1].ai and not who.ai and not e.get("lines", []).is_empty() else ""
-	var text := _mine(e) if players[1].ai and not who.ai else "%s: %s" % [who.name, _theirs(e)]
+	leak = "Ti hanno sentito" if players[1].ai and not who.ai and not e.get("lines", []).is_empty() else ""
+	var text := _mine(e) if players[1].ai else "%s: %s" % [who.name, _theirs(e)]
+	if who.ai and text != "":
+		text = "Nemico: " + text
 	if who.ai and not e.get("lines", []).is_empty():
 		if not note.ends_with("!"):  # a ship just shot down matters more
-			note = "Sentita una nave nella fila tratteggiata"
+			note = "Sentita una nave"
 	return text
 
 
-## What a shot of the player came to, in the few words that fit above the board.
+## What the chart does not show by itself of a shot against the AI, or of the AI.
 func _mine(e: Dictionary) -> String:
-	var ray := ""
-	if e.has("exit"):
-		ray = "intrappolato tra le navi" if e.echo < 0 else "torna in %d passi" % e.echo if e.echo > 0 else "esce al segno " + BoardView.ROMAN[(e.n - 1) % BoardView.ROMAN.size()]
-	if e.weapon == "radar":
-		return "Radar: " + ray
-	var results := [e.result] + ([e.more.result] if e.has("more") else [])
+	var results := [e.result if e.has("result") else ""] + ([e.more.result] if e.has("more") else [])
 	if results.has("sunk"):
-		return "Nave nemica abbattuta!"
-	if e.weapon == "salvo":
-		return "Salva: " + ", ".join(results.map(func(x): return {"miss": "a vuoto", "hit": "a segno", "parried": "fermato"}[x]))
-	if e.result == "parried":
-		return "Fermato dalla contraerea"
-	if e.weapon == "rocket" and e.result == "miss":
-		return "Razzo a vuoto: linea libera"
-	var text: String = Armory.NAMES[e.weapon].capitalize() + (" a segno" if e.result == "hit" else " a vuoto")
-	return text + (": il raggio " + ray if ray != "" else "")
+		return "nave abbattuta" if players[e.side].ai else "Nave abbattuta!"
+	if results.has("parried"):
+		return "fermato" if players[e.side].ai else "Fermato"
+	return "Il raggio non esce" if e.weapon == "radar" and e.echo < 0 and not players[e.side].ai else ""
 
 
-## The same for the enemy, shorter still: it goes beside the own board.
+## The whole of a shot, for the other player who was not looking.
 func _theirs(e: Dictionary) -> String:
 	if e.weapon == "radar":
-		return "radar intrappolato" if e.echo < 0 else "radar, %d passi" % e.echo if e.echo > 0 else "radar, segno " + BoardView.ROMAN[(e.n - 1) % BoardView.ROMAN.size()]
+		return "radar"
 	var results := [e.result] + ([e.more.result] if e.has("more") else [])
 	if results.has("sunk"):
 		return "nave abbattuta"
-	var weapon: String = "" if e.weapon == "missile" else Armory.NAMES[e.weapon] + " "
+	var weapon: String = Armory.NAMES[e.weapon] + " "
 	return weapon + ("a segno" if results.has("hit") else "fermato" if results.has("parried") else "a vuoto")
 
 
@@ -577,7 +664,7 @@ func _after_move(message: String) -> void:
 ## In portrait the own board is too small to see where the enemy strikes: it grows over the other one, stays
 ## until the attack has been seen, and goes back.
 func _zoom_in() -> void:
-	if own_view.box >= target_view.box:
+	if own_view.box >= target_view.box or zoom_tap.visible or phase not in [Phase.PLAY, Phase.LAST]:
 		return
 	zoom_view.follow(own_view)
 	zoom_tap.show()
@@ -662,8 +749,9 @@ func _arrange_own() -> void:
 	var portrait := boards.vertical
 	var beside := over or portrait and playing
 	var height := int(get_viewport_rect().size.y)
-	own_view.box = BOARD if not portrait else clampi(height - PORTRAIT_USED, 132, OWN_MAX) if playing else clampi(height - PLACE_USED, 300, BOARD)
+	own_view.box = BOARD if not portrait else clampi(height - PORTRAIT_USED, 132, OWN_MAX) if playing else BOARD
 	own_view.visible = not over
+	own_view.movable = not playing
 	own_box.custom_minimum_size.y = own_view.box if over else 0  # the boards do not jump
 	own_box.vertical = not beside
 	var wide: int = PORTRAIT.x - own_view.box - 6 if beside and not over else BOARD
@@ -684,14 +772,13 @@ func _arrange_own() -> void:
 	why.custom_minimum_size.x = wide
 	target_title.add_theme_font_size_override("font_size", 20)
 	var fleet: Array = [] if not playing or over else _fleet(_viewer())
-	var crowded := portrait and playing and Armory.NAMES.keys().filter(_carried).size() > 4  # two rows of small chips
-	status.custom_minimum_size = Vector2(wide if portrait else BOARD, 24 if portrait and (not playing or crowded) else 48)
-	status.add_theme_font_size_override("normal_font_size", 20 if not portrait or not playing else 17 if crowded else 19)
-	for chip in chips.values():
-		chip.custom_minimum_size = Vector2((wide - 24) / 4, 58) if crowded else Vector2(78, 88)
-		chip.add_theme_font_size_override("font_size", 16 if crowded else 21)
-	own_title.visible = not portrait or not playing or over or not crowded and own_view.box >= OWN_MAX
-	ledger.visible = portrait and playing and not over and not crowded and height - PORTRAIT_USED >= 222 + Ledger.LINE * fleet.size()  # only where there is room
+	status.custom_minimum_size = Vector2(wide if portrait else BOARD, 24 if portrait else 48)
+	status.add_theme_font_size_override("normal_font_size", 20 if not portrait or not playing else 19)
+	chip_scroll.custom_minimum_size = Vector2(wide, 92)
+	for chip in chips.values():  # past three, the next one peeps out: there is more to see
+		chip.custom_minimum_size.x = 78 if Armory.NAMES.keys().filter(_carried).size() < 4 else 70
+	own_title.visible = not portrait or not playing or over or own_view.box >= OWN_MAX
+	ledger.visible = portrait and playing and not over and height - PORTRAIT_USED >= 170 + Ledger.LINE * fleet.size()  # only where there is room
 	ledger.custom_minimum_size.x = wide
 	ledger.write(fleet)
 
@@ -715,9 +802,11 @@ func _show_place() -> void:
 		var trip := Campaign.trip_of(level)
 		var place: Array = Campaign.EXPEDITIONS[trip]
 		var sky := level - Campaign.first_level(trip)
+		engraving.show_sky(level)
 		header.show_sky(place[0], sky + 1, place[1].size(), level)
 		_light(place[1][sky])
 		return
+	engraving.show_sky(hash(m.rng_seed))
 	header.show_sky("Cielo libero", 0, 0, hash(m.rng_seed))
 	_light(BoardView.CloudDeck.HOURS.keys()[hash(m.rng_seed) % BoardView.CloudDeck.HOURS.size()])  # another match, another hour
 
@@ -738,10 +827,9 @@ func _viewer() -> int:
 func _refresh() -> void:
 	var placing_phase := phase == Phase.PLACE
 	place_bar.visible = placing_phase
-	chip_row.visible = phase == Phase.PLAY or phase == Phase.LAST
+	chip_scroll.visible = phase == Phase.PLAY or phase == Phase.LAST
 	_name_entries()
 	menu.rose.texture_normal = header.rose
-	menu.needed = level < 0 and phase == Phase.OVER  # only the menu leads back to the campaign
 	_show_place()
 	_arrange_own()
 	target_box.visible = not placing_phase
@@ -751,13 +839,8 @@ func _refresh() -> void:
 		own_view.setup(board, [], true)
 		own_view.tags = _tags(placing)
 		own_view.quiet = false
-		own_title.text = "%s: posiziona la flotta" % players[placing].name if level < 0 else "%s. %s" % [m.rules.title.capitalize(), Campaign.LEVELS[level].story]
-		var fleet: Array = m.sides[placing].fleet
-		var placed: int = board.ships.size()
-		rotate_button.text = "Gira"
-		rotate_button.visible = placed < fleet.size() and fleet[placed] > 1
-		ready_button.disabled = placed < fleet.size()
-		_say("Mongolfiera: tocca dove metterla. Il radar ci rimbalza di lato." if placed < fleet.size() and fleet[placed] == 1 else "Nave %s da %d, %s: tocca dove inizia." % [Armory.NAMES[m.sides[placing].weapons[placed]], fleet[placed], ORIENTATION_NAMES[orientation]] if placed < fleet.size() else "Ecco la tua flotta. Pronto a partire?")
+		own_title.text = ("" if players[1].ai else players[placing].name + ". ") + "Trascina le navi, tocca per girarle"
+		_say("")
 		own_view.queue_redraw()
 		return
 	var v := _viewer()
@@ -788,51 +871,34 @@ func _refresh() -> void:
 		chip.disabled = left[weapon] == 0
 		chip.text = str(left[weapon])
 		chip.set_pressed_no_signal(weapon == hand)
+		if weapon == "missile" and left[weapon] <= LOW:
+			chip.add_theme_color_override("font_color", WARNING)
+		else:
+			chip.remove_theme_color_override("font_color")
 	restart_button.text = _restart_text()
 	target_title.text = _headline(v)
 	target_title.remove_theme_color_override("font_color")
 	if phase == Phase.OVER:
 		own_title.text = _verdict()
 		why.text = _why()
-	if zoom_tap.visible:
+	if zoom_tap.visible and m.turn != _viewer():
 		target_title.add_theme_color_override("font_color", WARNING)
 	target_view.queue_redraw()
 	own_view.queue_redraw()
 
 
-## The line above the enemy's board: how to use what is in hand, or what the last shot came to, and what is still to try.
-func _headline(v: int) -> String:
+## The line above the enemy's board: what the last shot came to, if the chart does not show it.
+func _headline(_v: int) -> String:
 	if zoom_tap.visible:
-		return "La tua flotta sotto attacco"
+		return "La mia flotta" if m.turn == _viewer() else "Sotto attacco"
 	if phase == Phase.OVER:
-		return "La flotta nemica" if players[1].ai else "Flotta di %s" % players[1 - v].name
-	match hand if phase == Phase.PLAY else "":
-		"lookout":
-			return "Vedetta: tocca dove cade" if target_view.aim == BoardView.NO_AIM else "Vedetta: tocca dove guarda"
-		"salvo":
-			return "Salva: tocca la prima casella" if target_view.first == BoardView.NO_AIM else "Salva: tocca la seconda"
-		"rocket":
-			return "Razzo: tocca il bordo"
-	var untried := []
-	if m.sides[1 - v].board.shots.is_empty():
-		untried.append("casella: missile")
-	if m.sides[v].rays.is_empty():
-		untried.append("bordo: radar")
-	var hint := " · ".join(untried)
-	if note in Armory.HINT.values():  # it already says how
-		return note
-	if note == "" or hint == "":
-		return note + hint
-	return note + " · " + hint if note.length() + hint.length() < 38 else note
+		return "La flotta nemica" if players[1].ai else "Flotta di %s" % players[1 - _v].name
+	return note
 
 
-## Missiles about to run out: danger if they are yours, good news if they are the enemy's.
+## The missiles of the enemy about to run out. Those of the player turn red on their plate.
 func _low(v: int) -> String:
-	if phase != Phase.PLAY:
-		return ""
-	if m.strikes(v) <= LOW:
-		return "Ti restano %d missili" % m.strikes(v)
-	return "Al nemico ne restano %d" % m.strikes(1 - v) if m.strikes(1 - v) <= LOW else ""
+	return "Nemico: %d missili" % m.strikes(1 - v) if phase == Phase.PLAY and m.strikes(1 - v) <= LOW else ""
 
 
 func _restart_text() -> String:
@@ -918,3 +984,7 @@ func _titled(parent: Control, label: Label, view: Control) -> BoxContainer:
 
 func _v(cell: PackedInt32Array) -> Vector2i:
 	return Vector2i(cell[0], cell[1])
+
+
+func _cell(at: Vector2i) -> PackedInt32Array:
+	return PackedInt32Array([at.x, at.y])

@@ -17,8 +17,16 @@ const SOUNDS := {
 }
 const SHIVER := {"tap": 15, "hit": 40, "parried": 25, "sunk": 140}  # milliseconds
 
+const SLIP := 12.0  # pixels a finger can slide and still choose
+
+static var touch := Vector2.ZERO  # where the finger came down, and how far it went from there
+static var moved := 0.0
+
 var muted := false
 var players := {}
+var wind := AudioStreamPlayer.new()
+var blowing := 0.0  # seconds the breeze still has
+var breath := 0.0  # how strong it is now, 0 to 1
 
 
 func _init() -> void:
@@ -27,6 +35,8 @@ func _init() -> void:
 		players[key].stream = SOUNDS[key]
 		players[key].max_polyphony = 3
 		add_child(players[key])
+	wind.stream = preload("res://assets/wind.wav")
+	add_child(wind)
 	var saved := ConfigFile.new()
 	if saved.load(SETTINGS) == OK:
 		muted = saved.get_value("sound", "muted", false)
@@ -47,16 +57,38 @@ func play(key: String) -> void:
 
 func toggle_sound() -> void:
 	muted = not muted
-	remember("sound", "muted", muted)
+	var saved := ConfigFile.new()
+	saved.set_value("sound", "muted", muted)
+	saved.save(SETTINGS)
 	play("tap")
 
 
-## Writes one setting and keeps the others.
-static func remember(section: String, key: String, value: Variant) -> void:
-	var saved := ConfigFile.new()
-	saved.load(SETTINGS)
-	saved.set_value(section, key, value)
-	saved.save(SETTINGS)
+## A breath of wind for as long as the finger strokes the clouds.
+func breeze() -> void:
+	blowing = 0.35
+	if not muted and not wind.playing:
+		wind.play(randf() * wind.stream.get_length())
+
+
+func _process(delta: float) -> void:
+	blowing -= delta
+	breath = move_toward(breath, 1.0 if blowing > 0.0 else 0.0, delta / (0.35 if blowing > 0.0 else 0.9))
+	wind.volume_linear = 0.0 if muted else breath * breath
+	if breath == 0.0 and wind.playing:
+		wind.stop()
+
+
+## Whether the finger moved since it came down: then it was scrolling, not choosing.
+static func slid() -> bool:
+	return moved > SLIP
+
+
+func _input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed:
+		touch = event.position
+		moved = 0.0
+	elif event is InputEventMouseMotion:
+		moved = maxf(moved, event.position.distance_to(touch))
 
 
 ## Shakes a control and leaves it where it was. Only for what no container moves around.

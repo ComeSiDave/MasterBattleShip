@@ -1,28 +1,29 @@
 extends ColorRect
-## A full screen of ship cards between the levels: choose who flies, spend the repairs, see who came home.
-## The cards scroll, the buttons below them stay. `closed` gives the indexes of the cards picked, or null for the back button.
+## The ships between the levels, in symbols: choose who flies, spend the repairs, see who came home. The own fleet and the enemy's lie apart.
+## The ships scroll, the buttons below them stay. `closed` gives the indexes of the ships picked, or null for the back button.
 
 signal closed(picked)
 
 const BoardView := preload("res://view/board_view.gd")
 const Armory := preload("res://view/armory.gd")
+const Feel := preload("res://view/feel.gd")
+const RULES := preload("res://data/default_rules.tres")  # the shots of every ship
+const STATES := {"flying": preload("res://assets/icon_flying.png"), "broken": preload("res://assets/icon_broken.png")}
 const Style := preload("res://view/style.gd")
-const InkBox := preload("res://view/ink_box.gd")
+const Tip := preload("res://view/tip.gd")
+const TILE := Vector2(134, 152)
 
 var title := Label.new()
-var text := RichTextLabel.new()
+var tally := Label.new()
 var scroll := ScrollContainer.new()
-var cards := HFlowContainer.new()
+var fleets := VBoxContainer.new()
 var done := Button.new()
-var back := Button.new()  # leaves with no cards
-var about := ColorRect.new()  # what a weapon does, over everything
-var about_icon := TextureRect.new()
-var about_name := Label.new()
-var about_text := Label.new()
-var items := []
+var back := Button.new()  # leaves with no ships
+var tip := Tip.new()
+var tiles: Array[Control] = []  # one for each ship, of all the fleets in a row
+var count := Callable()  # how many are picked -> the line below the title
 var limit := 0
 var least := 0
-var done_text := ""
 
 
 func _init() -> void:
@@ -30,27 +31,23 @@ func _init() -> void:
 	material = Style.paper()
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 12)
-	box.add_theme_constant_override("separation", 10)
+	box.add_theme_constant_override("separation", 8)
 	add_child(box)
 	title.add_theme_font_override("font", Style.SCRIPT)
-	title.add_theme_font_size_override("font_size", 42)
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	title.autowrap_mode = TextServer.AUTOWRAP_WORD
-	box.add_child(title)
-	text.bbcode_enabled = true
-	text.fit_content = true
-	text.scroll_active = false
-	text.mouse_filter = MOUSE_FILTER_IGNORE
-	text.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(text)
+	title.add_theme_font_size_override("font_size", 46)
+	tally.add_theme_font_size_override("font_size", 22)
+	for label in [title, tally]:
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD
+		box.add_child(label)
 	scroll.size_flags_vertical = SIZE_EXPAND_FILL
 	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	scroll.scroll_deadzone = 10  # a finger that slides scrolls, one that stays picks
+	scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_SHOW_NEVER  # a bar would take the room of a ship
+	scroll.scroll_deadzone = int(Feel.SLIP)
 	box.add_child(scroll)
-	cards.alignment = FlowContainer.ALIGNMENT_CENTER
-	cards.size_flags_horizontal = SIZE_EXPAND_FILL
-	cards.add_theme_constant_override("v_separation", 8)
-	scroll.add_child(cards)
+	fleets.size_flags_horizontal = SIZE_EXPAND_FILL
+	fleets.add_theme_constant_override("separation", 6)
+	scroll.add_child(fleets)
 	done.custom_minimum_size.y = 58
 	Style.main(done)
 	done.pressed.connect(func(): hide(); closed.emit(_picked()))
@@ -59,110 +56,116 @@ func _init() -> void:
 	back.custom_minimum_size.y = 50
 	back.pressed.connect(func(): hide(); closed.emit(null))
 	box.add_child(back)
-	_build_about()
+	add_child(tip)
 	hide()
 
 
-func _build_about() -> void:
-	about.material = Style.paper()
-	about.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
-	about.hide()
-	add_child(about)
-	var box := VBoxContainer.new()
-	box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 28)
-	box.alignment = BoxContainer.ALIGNMENT_CENTER
-	box.add_theme_constant_override("separation", 20)
-	about.add_child(box)
-	about_icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
-	about_icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
-	about_icon.custom_minimum_size.y = 260
-	box.add_child(about_icon)
-	about_name.add_theme_font_override("font", Style.SCRIPT)
-	about_name.add_theme_font_size_override("font_size", 42)
-	about_text.add_theme_font_size_override("font_size", 23)
-	for label in [about_name, about_text]:
-		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		label.autowrap_mode = TextServer.AUTOWRAP_WORD
-		box.add_child(label)
-	var close := Button.new()
-	close.text = "Ho capito"
-	close.custom_minimum_size.y = 52
-	close.pressed.connect(about.hide)
-	box.add_child(close)
-
-
-## `items`: {ship, text, free: whether it can be picked}. From `p_least` to `p_limit` picks.
-func open(p_title: String, p_text: String, p_items: Array, p_limit: int, p_least: int, p_done: String, can_go_back := false) -> void:
+## `p_fleets`: [name, ships] each, a ship being {ship, free: whether it can be picked, state: one of STATES, or ""}. From `p_least` to `p_limit` picks.
+func open(p_title: String, p_count: Callable, p_fleets: Array, p_limit: int, p_least: int, p_done: String, can_go_back := false) -> void:
 	back.visible = can_go_back
-	about.hide()
 	title.text = p_title
-	text.text = p_text
-	items = p_items
+	count = p_count
 	limit = p_limit
 	least = p_least
-	done_text = p_done
-	for card in cards.get_children():
-		cards.remove_child(card)
-		card.queue_free()
-	for item in items:
-		cards.add_child(_card(item))
+	done.text = p_done
+	tiles.clear()
+	for old in fleets.get_children():
+		fleets.remove_child(old)
+		old.queue_free()
+	for fleet in p_fleets:
+		if fleet[1].is_empty():
+			continue
+		var named := Label.new()
+		named.text = fleet[0]
+		named.add_theme_font_override("font", Style.SCRIPT)
+		named.add_theme_font_size_override("font_size", 32)
+		named.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		fleets.add_child(named)
+		var row := HFlowContainer.new()
+		row.alignment = FlowContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("h_separation", 6)
+		row.add_theme_constant_override("v_separation", 8)
+		row.mouse_filter = MOUSE_FILTER_PASS
+		fleets.add_child(row)
+		for item in fleet[1]:
+			tiles.append(_tile(item))
+			row.add_child(tiles[-1])
 	scroll.scroll_vertical = 0
 	_count()
 	show()
 
 
-func _card(item: Dictionary) -> Button:
-	var card := Button.new()
-	card.text = item.text
-	card.icon = BoardView.art(item.ship.length, item.ship.weapon)[0]
-	card.expand_icon = true
-	card.add_theme_constant_override("icon_max_width", 30 * item.ship.length)
-	card.alignment = HORIZONTAL_ALIGNMENT_LEFT
-	card.custom_minimum_size = Vector2(404, 62)
-	card.toggle_mode = item.free
-	card.mouse_filter = MOUSE_FILTER_PASS if item.free else MOUSE_FILTER_IGNORE  # the drags go on to the scroll
+## A ship with its size and its state above, and below its weapons, each with its shots.
+func _tile(item: Dictionary) -> Control:
+	var tile: Control = Button.new() if item.free else Control.new()
+	tile.custom_minimum_size = TILE
+	tile.mouse_filter = MOUSE_FILTER_PASS  # the drags go on to the scroll
+	tile.texture_filter = TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	tile.draw.connect(_draw_tile.bind(tile, item))
 	if item.free:
-		Style.held(card)
-		card.draw.connect(_tick.bind(card))
-	else:  # only to be read
-		card.add_theme_stylebox_override("normal", InkBox.new(InkBox.FLAT))
-	card.toggled.connect(func(_on): _count())
-	var symbol := Button.new()
-	symbol.icon = Armory.ICONS[item.ship.weapon]
-	symbol.expand_icon = true
-	symbol.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	symbol.set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE)
-	symbol.offset_left = -60
-	symbol.offset_top = 5
-	symbol.offset_bottom = -5
-	symbol.offset_right = -5
-	symbol.pressed.connect(_explain.bind(item.ship.weapon))
-	card.add_child(symbol)
-	return card
+		tile.toggle_mode = true
+		Style.held(tile)
+		tile.toggled.connect(func(on):
+			var on_weapon := tile.get_children().any(func(symbol): return symbol.get_global_rect().has_point(Feel.touch))
+			if Feel.slid() or on_weapon:  # it was scrolling, or asking what a weapon does
+				tile.set_pressed_no_signal(not on)
+			_count())
+	var shots: Dictionary = RULES.loadout(item.ship.length, item.ship.weapon)
+	var wide := 40.0
+	for i in shots.size():
+		var weapon: String = shots.keys()[i]
+		var symbol := Button.new()
+		symbol.icon = Armory.ICONS[weapon]
+		symbol.text = str(shots[weapon])
+		symbol.expand_icon = true
+		symbol.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		symbol.vertical_icon_alignment = VERTICAL_ALIGNMENT_TOP
+		symbol.add_theme_constant_override("h_separation", 0)
+		symbol.add_theme_font_override("font", Style.TYPE)
+		symbol.add_theme_font_size_override("font_size", 17)
+		for state in ["normal", "hover", "pressed", "disabled"]:
+			symbol.add_theme_stylebox_override(state, StyleBoxEmpty.new())
+		symbol.mouse_filter = MOUSE_FILTER_PASS
+		symbol.position = Vector2(TILE.x / 2 + (i - shots.size() / 2.0) * wide, TILE.y - 62)
+		symbol.size = Vector2(wide, 56)
+		symbol.pressed.connect(func():
+			if not Feel.slid():
+				tip.say(symbol.get_global_rect(), Armory.ABOUT[weapon]))
+		tile.add_child(symbol)
+	return tile
 
 
-## Picked: a tick in ink, next to its weapon.
-func _tick(card: Button) -> void:
-	if card.button_pressed:
-		var at := Vector2(card.size.x - 84, card.size.y / 2)
-		card.draw_polyline(PackedVector2Array([at + Vector2(-9, 0), at + Vector2(-3, 8), at + Vector2(11, -11)]), Style.CHOSEN, 3.5, true)
-
-
-func _explain(weapon: String) -> void:
-	about_icon.texture = Armory.PLATES[weapon]
-	about_name.text = Armory.NAMES[weapon].capitalize()
-	about_text.text = Armory.kind(weapon) + ".\n" + Armory.ABOUT[weapon]
-	about.show()
+func _draw_tile(tile: Control, item: Dictionary) -> void:
+	var picked: bool = tile is Button and tile.button_pressed
+	var length: int = item.ship.length
+	var art: Texture2D = BoardView.art(length, item.ship.weapon)[0]
+	var cell := minf(34.0, 116.0 / length)
+	var hull := Vector2(length, BoardView.SPRITE) * cell
+	var down: bool = item.state == "broken" and not picked
+	tile.draw_texture_rect(art, Rect2(Vector2(TILE.x / 2, 62) - hull / 2, hull), false, Color(0.75, 0.66, 0.55, 0.6) if down else Color.WHITE)
+	var corner := Vector2(12, 11)  # one cell of the grid, with how many the ship takes
+	for i in 2:
+		tile.draw_line(corner + Vector2(-2.5, i * 23), corner + Vector2(25.5, i * 23 + 0.6), Color(Style.INK, 0.75), 1.1, true)
+		tile.draw_line(corner + Vector2(i * 23, -2.5), corner + Vector2(i * 23 + 0.6, 25.5), Color(Style.INK, 0.75), 1.1, true)
+	tile.draw_string(Style.TYPE, corner + Vector2(0, 18), str(length), HORIZONTAL_ALIGNMENT_CENTER, 23, 18, Style.INK)
+	if picked:
+		var at := Vector2(TILE.x - 24, 23)
+		tile.draw_polyline(PackedVector2Array([at + Vector2(-9, 0), at + Vector2(-3, 8), at + Vector2(11, -11)]), Style.CHOSEN, 3.5, true)
+	elif item.state != "":
+		tile.draw_texture_rect(STATES[item.state], Rect2(TILE.x - 48, 4, 38, 38), false)
 
 
 func _picked() -> Array:
-	return range(cards.get_child_count()).filter(func(i): return cards.get_child(i).button_pressed)
+	return range(tiles.size()).filter(func(i): return tiles[i] is Button and tiles[i].button_pressed)
 
 
-## Past the limit the other cards wait: untick one to change your mind.
+## Past the limit the other ships wait: untick one to change your mind.
 func _count() -> void:
 	var n := _picked().size()
-	for card in cards.get_children():
-		card.disabled = card.toggle_mode and n >= limit and not card.button_pressed
+	for tile in tiles:
+		if tile is Button:
+			tile.disabled = n >= limit and not tile.button_pressed
+			tile.modulate.a = 0.55 if tile.disabled else 1.0
+			tile.queue_redraw()
 	done.disabled = n < least
-	done.text = done_text if limit == 0 else "%s (%d di %d)" % [done_text, n, limit]
+	tally.text = count.call(n)

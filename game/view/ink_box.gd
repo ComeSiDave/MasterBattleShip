@@ -17,6 +17,7 @@ const INK := Color("33231a")
 const CHOSEN := Color("2b6560")  # verdigris: what is in hand, what is picked
 
 var kind: int
+var fill := Color.TRANSPARENT  # its own paper, for a plate that lies on something else
 
 
 func _init(p_kind := RAISED) -> void:
@@ -37,6 +38,18 @@ func _draw(item: RID, rect: Rect2) -> void:
 	if kind == FLAT:
 		RenderingServer.canvas_item_add_line(item, Vector2(rect.position.x + 6, rect.end.y), rect.end - Vector2(6, 0), Color(INK, 0.35), 1.0, true)
 		return
+	if fill.a > 0.0:
+		var sheet := rect.grow(-3)
+		var cut := 9.0  # the corners of the plate are hollow
+		var outline := PackedVector2Array()
+		for i in 4:
+			var corner := sheet.position + sheet.size * Vector2(int(i in [1, 2]), int(i > 1))
+			var way := Vector2(1 if i in [0, 3] else -1, 1 if i < 2 else -1)
+			var ends := [corner + Vector2(0, way.y * cut), corner + way * cut * 0.7, corner + Vector2(way.x * cut, 0)]
+			if i % 2 == 1:
+				ends.reverse()
+			outline.append_array(ends)
+		RenderingServer.canvas_item_add_polygon(item, outline, [fill])
 	var plaque: Texture2D = PLAQUES[kind]
 	var ink := Color(CHOSEN if kind == HELD else INK, 0.35 if kind == OFF else 0.92)
 	if kind == TAG:

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cmx2qfqh8w4q3"
-path="res://.godot/imported/etch_beluga.png-0d3a5ed4d7798cc99fb4a4e8f70d4f20.ctex"
+uid="uid://b2hx2o1si71td"
+path="res://.godot/imported/print_ship.webp-74dbcd33d7cace46c829013e653f75e4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/etch_beluga.png"
-dest_files=["res://.godot/imported/etch_beluga.png-0d3a5ed4d7798cc99fb4a4e8f70d4f20.ctex"]
+source_file="res://assets/print_ship.webp"
+dest_files=["res://.godot/imported/print_ship.webp-74dbcd33d7cace46c829013e653f75e4.ctex"]
 
 [params]
 

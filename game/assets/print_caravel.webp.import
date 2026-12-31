@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bl77h46qfglgc"
-path="res://.godot/imported/etch_caravel.png-147c1f44617e9be3539fcdc15608bf8e.ctex"
+uid="uid://dlq5xultyvfa1"
+path="res://.godot/imported/print_caravel.webp-4f13575c2bf6ad14fb9d4eb0fcce44fb.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/etch_caravel.png"
-dest_files=["res://.godot/imported/etch_caravel.png-147c1f44617e9be3539fcdc15608bf8e.ctex"]
+source_file="res://assets/print_caravel.webp"
+dest_files=["res://.godot/imported/print_caravel.webp-4f13575c2bf6ad14fb9d4eb0fcce44fb.ctex"]
 
 [params]
 
