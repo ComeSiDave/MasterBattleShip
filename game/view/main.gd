@@ -107,7 +107,7 @@ func _ready() -> void:
 	place_bar = _row(root)
 	rotate_button.pressed.connect(func(): orientation = (orientation + 1) % ORIENTATIONS.size(); _refresh())
 	place_bar.add_child(rotate_button)
-	_button(place_bar, "Rimescola", func(): m.place_random(placing); feel.play("miss"); _refresh())
+	_button(place_bar, "Rimescola", func(): m.place_random(placing); _refresh())
 	_button(place_bar, "Svuota", func(): m.clear_fleet(placing); _refresh())
 	ready_button.text = "Pronto"
 	ready_button.pressed.connect(_on_ready)
@@ -216,7 +216,7 @@ func _fill_menu() -> void:
 	menu.add("restart", "", _ask_twice.bind("restart", _start_over))
 	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
 	menu.add("back", "Indietro", menu.read.bind(false))
-	menu.opened.connect(func(): sure = ""; _name_entries())
+	menu.opened.connect(func(): sure = ""; _name_entries(); feel.play("tear"))
 	menu.read(false)
 
 
@@ -410,7 +410,7 @@ func _on_place(cell: PackedInt32Array) -> void:
 		_say("Non c'entra o tocca un'altra nave.")
 		feel.play("no")
 		return
-	feel.play("miss")
+	feel.play("tap")
 	_refresh()
 
 
@@ -537,12 +537,11 @@ func _theirs(e: Dictionary) -> String:
 	return weapon + ("a segno" if results.has("hit") else "fermato" if results.has("parried") else "a vuoto")
 
 
-## The strongest thing that happened in a move is the one to hear, after the shot itself.
+## The strongest thing that happened in a move is the one to hear.
 func _sound(e: Dictionary) -> void:
 	if e.weapon == "radar":
 		feel.play("radar")
 		return
-	feel.play("fire")
 	var results := [e.result, e.more.result if e.has("more") else "miss"]
 	var loudest: String = ["sunk", "hit", "parried", "miss"].filter(func(r): return results.has(r))[0]
 	feel.play(loudest)

@@ -6,7 +6,7 @@ const SETTINGS := "user://settings.cfg"
 const SOUNDS := {
 	"tap": preload("res://assets/tap.wav"),
 	"no": preload("res://assets/no.wav"),
-	"fire": preload("res://assets/fire.wav"),
+	"tear": preload("res://assets/tear.wav"),
 	"miss": preload("res://assets/miss.wav"),
 	"hit": preload("res://assets/hit.wav"),
 	"sunk": preload("res://assets/sunk.wav"),
