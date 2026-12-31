@@ -47,10 +47,16 @@ func play(key: String) -> void:
 
 func toggle_sound() -> void:
 	muted = not muted
-	var saved := ConfigFile.new()
-	saved.set_value("sound", "muted", muted)
-	saved.save(SETTINGS)
+	remember("sound", "muted", muted)
 	play("tap")
+
+
+## Writes one setting and keeps the others.
+static func remember(section: String, key: String, value: Variant) -> void:
+	var saved := ConfigFile.new()
+	saved.load(SETTINGS)
+	saved.set_value(section, key, value)
+	saved.save(SETTINGS)
 
 
 ## Shakes a control and leaves it where it was. Only for what no container moves around.

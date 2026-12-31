@@ -742,6 +742,7 @@ func _refresh() -> void:
 	chip_row.visible = phase == Phase.PLAY or phase == Phase.LAST
 	_name_entries()
 	menu.rose.texture_normal = header.rose
+	menu.needed = level < 0 and phase == Phase.OVER  # only the menu leads back to the campaign
 	_show_place()
 	_arrange_own()
 	target_box.visible = not placing_phase

@@ -1,6 +1,7 @@
 extends Control
-## The compass rose is the menu: it sways like a needle to be noticed, and a tap tears the chart open around it, down to the entries. Tap the rose or outside to close it.
+## The compass rose is the menu: it sways like a needle until it is known, or when there is no other way on. A tap tears the chart open around it, down to the entries. Tap the rose or outside to close it.
 
+const Feel := preload("res://view/feel.gd")
 const Style := preload("res://view/style.gd")
 signal opened
 
@@ -8,12 +9,15 @@ const TIME := 0.8  # seconds to tear the chart open
 const ROSE := 100.0
 const INK := 0.76  # of the rose, see print.gdshader; under the finger it is darker
 const PULLS := 3.0  # paper gives way a bit at a time
-const SWING := 5.0  # seconds between one swing of the needle and the next: it says that the rose is alive
+const SWING := 5.0  # seconds between one swing of the needle and the next
 const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, il numero dice quanti passi ha fatto tra andata e ritorno. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
 
 var rose := TextureButton.new()
 var hub := Vector2.ZERO
 var clock := 0.0
+var known := false  # it has been opened once, on this device
+var needed := false  # the way on is in here
+var life := 0.0  # how much the needle moves, 0 to 1
 var veil := ColorRect.new()
 var sheet := ColorRect.new()
 var box := VBoxContainer.new()
@@ -25,6 +29,8 @@ var tween: Tween
 
 
 func _init() -> void:
+	var saved := ConfigFile.new()
+	known = saved.load(Feel.SETTINGS) == OK and saved.get_value("menu", "known", false)
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	mouse_filter = MOUSE_FILTER_IGNORE
 	veil.color = Color(Style.INK, 0.55)
@@ -73,13 +79,14 @@ func gap() -> void:
 	box.add_child(room)
 
 
-## Like the needle of a compass: never quite still, and now and then it swings.
+## Like the needle of a compass, and now and then it swings. Otherwise it lies still.
 func _process(delta: float) -> void:
 	if open or tween and tween.is_running():
 		return
-	clock += delta
+	life = move_toward(life, 1.0 if needed or not known else 0.0, delta)
+	clock = clock + delta if life > 0.0 else 0.0
 	var since := fmod(clock, SWING)
-	rose.rotation = 0.04 * sin(clock * TAU / SWING) + 0.55 * exp(-1.5 * since) * sin(since * 5.0)
+	rose.rotation = life * (0.04 * sin(clock * TAU / SWING) + 0.55 * exp(-1.5 * since) * sin(since * 5.0))
 
 
 func _press() -> void:
@@ -100,6 +107,9 @@ func turn(on: bool) -> void:
 	if on:
 		read(false)  # before it counts as open, or it would show at full length for a moment
 		opened.emit()
+		if not known:
+			known = true
+			Feel.remember("menu", "known", true)
 		_tear(0.0)
 	open = on
 	veil.show()
@@ -112,6 +122,7 @@ func turn(on: bool) -> void:
 	tween.tween_method(_tear, 0.0 if on else 1.0, 1.0 if on else 0.0, TIME)
 	tween.chain().tween_callback(func():
 		clock = 0.0
+		life = 0.0
 		veil.visible = open
 		sheet.visible = open)
 

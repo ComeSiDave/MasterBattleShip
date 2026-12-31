@@ -21,6 +21,13 @@ float noise(vec2 p) {
 	return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5;
 }
 
+// How far inside the hole a point is; negative outside.
+float hole(vec2 p, vec2 size) {
+	float rough = 11.0 * noise(p / 55.0) + 6.0 * noise(p / 17.0) + 3.0 * noise(p / 5.0) + 1.2 * noise(p / 1.8);
+	float tear = rip * (1.0 + 0.5 * noise(hub / 9.0 + normalize(p - hub + 0.01) * 2.2)) - length(p - hub);
+	return min(min(min(p.x, p.y), min(size.x - p.x, size.y - p.y)) - 13.0, tear) - rough;
+}
+
 void vertex() {
 	at = VERTEX;
 }
@@ -32,11 +39,21 @@ void fragment() {
 	float rim = min(min(at.x, at.y), min(far.x, far.y)) + 16.0 * noise(at / 30.0) + 7.0 * noise(at / 9.0);
 	COLOR = vec4(mix(color, vec3(0.41, 0.25, 0.13), 0.5 * pow(clamp(1.0 - rim / 34.0, 0.0, 1.0), 2.4)), 1.0);
 	if (torn) {
-		float rough = 7.0 * noise(at / 38.0) + 4.0 * noise(at / 7.0) + 1.5 * noise(at / 2.0);
-		float open = min(min(min(at.x, at.y), min(far.x, far.y)) - 12.0, rip * (1.0 + 0.5 * noise(hub / 9.0 + normalize(at - hub + 0.01) * 2.2)) - length(at - hub)) - rough;
-		float lip = 4.0 + 5.0 * noise(at / 17.0 + 40.0) + 2.0 * noise(at / 3.0);  // the pale core of the paper, laid bare
-		COLOR.rgb *= mix(0.45, 1.0, smoothstep(0.0, 13.0, open));  // the chart above throws its shadow
-		COLOR.rgb = mix(vec3(0.93, 0.86, 0.70) + 0.12 * noise(at / 1.5), COLOR.rgb, smoothstep(-0.6, 0.6, open));
-		COLOR.a = smoothstep(-0.6, 0.6, open + lip) * step(0.5, rip);
+		vec2 size = at + far;
+		float open = hole(at, size);
+		float wide = 1.0 + 13.0 * pow(clamp(noise(at / 40.0 + 40.0) + 0.5, 0.0, 1.0), 2.2) + 3.0 * noise(at / 5.0) + 1.5 * noise(at / 1.7);
+		float under = hole(at - vec2(4.0, 7.0), size);  // the light comes from the top left
+		vec3 ink = vec3(0.20, 0.13, 0.08);  // drawn with the pen, like the buttons: outline of the tear, back of the paper, hatched shadow
+		float w = wide * 0.8 + 1.5;
+		vec3 core = vec3(0.72, 0.61, 0.43) + 0.07 * noise(at / 2.0);  // no lighter than this, or it glows against the dimmed chart
+		float hatch = smoothstep(0.55, 0.8, abs(fract((at.x - at.y) / 3.6 + 0.5 * noise(at / 9.0)) - 0.5) * 2.0);
+		float deep = 15.0 * (1.0 - smoothstep(0.0, 15.0, under)) + 7.0 * noise(at / 6.0);
+		COLOR.rgb *= mix(0.8, 1.0, smoothstep(-2.0, 17.0, under));
+		COLOR.rgb = mix(COLOR.rgb, ink, 0.7 * hatch * smoothstep(3.0, 7.0, deep));
+		COLOR.rgb = mix(core, COLOR.rgb, smoothstep(-0.6, 0.6, open));
+		float line = 0.9 + 1.0 * noise(at / 11.0);
+		COLOR.rgb = mix(COLOR.rgb, ink, 0.9 * (1.0 - smoothstep(line, line + 0.8, abs(open))));
+		COLOR.rgb = mix(COLOR.rgb, ink, 0.75 * (1.0 - smoothstep(0.3, 1.1, abs(open + w - 0.8))));
+		COLOR.a = smoothstep(-0.6, 0.6, open + w) * step(0.5, rip);
 	}
 }
