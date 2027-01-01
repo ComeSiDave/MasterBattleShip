@@ -25,6 +25,9 @@ const Armory := preload("res://view/armory.gd")
 const InkBox := preload("res://view/ink_box.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
 const LAND := preload("res://view/land.gdshader")
+const LAND_TINT := preload("res://assets/land_tint.webp")  # the Alps and the seas around them, real heights
+const LAND_FORM := preload("res://assets/land_form.webp")
+const LAND_SPAN := Vector2(24.0, 16.7)  # cells of the clouds it covers
 const CLOUDS := preload("res://view/clouds.gdshader")
 const HOLE := 0.62  # radius of a hole, in cells
 const WOUND := 0.75  # of the one that shows a ship
@@ -43,6 +46,7 @@ const BOOM := [preload("res://assets/boom.png"), 4, 16, 18.0, 2.4]
 const FIRE := [preload("res://assets/fire.png"), 6, 24, 12.0, 1.6]
 const SMOKE := [preload("res://assets/smoke.png"), 6, 24, 7.0, 2.4]
 const STROKES := preload("res://assets/strokes.png")  # one per row
+const HALO := Color(16.0, 6.0, 4.5, 0.4)  # turns their ink to cream
 const SCORCH := preload("res://assets/scorch.png")
 const TURNS: Array[Vector2] = [Vector2(1, 0), Vector2(0, 1), Vector2(-1, 0), Vector2(0, -1)]
 const ROMAN := ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"]
@@ -113,6 +117,9 @@ func _init() -> void:
 	wrecks.clip_contents = true
 	add_child(deck)
 	clouds.material.set_shader_parameter("sheet", deck.get_texture())
+	land.material.set_shader_parameter("tint", LAND_TINT)
+	land.material.set_shader_parameter("form", LAND_FORM)
+	land.material.set_shader_parameter("across", LAND_SPAN)
 
 
 func setup(p_board, p_rays: Array, p_show_ships: bool) -> void:
@@ -151,6 +158,8 @@ func light(hour: String) -> void:
 	deck.light(hour)
 	for key in ["deep", "sun"]:
 		clouds.material.set_shader_parameter(key, CloudDeck.HOURS[hour][key])
+	for key in ["c_light", "c_shade", "deep", "sun"]:
+		land.material.set_shader_parameter(key, CloudDeck.HOURS[hour][key])
 
 
 ## Takes what the board shows as long past: a match picked up again must not explode all at once.
@@ -319,7 +328,7 @@ func _draw() -> void:
 		_draw_carried()
 
 
-## Layers under the grid: random land, what is below the clouds, clouds with holes.
+## Layers under the grid: the land, what is below the clouds, clouds with holes.
 func _layer(shader: Shader) -> ColorRect:
 	var layer := ColorRect.new()
 	layer.show_behind_parent = true
@@ -336,7 +345,7 @@ func _layer(shader: Shader) -> ColorRect:
 ## Land and cloud piece are drawn once per board and stay with it.
 func _dress_board() -> void:
 	if not board.has_meta("land"):
-		board.set_meta("land", Vector2(randf(), randf()) * 200.0)
+		board.set_meta("land", Vector2(randf(), randf()))  # which piece of the map, 0..1
 		board.set_meta("sky", randi() % 1000)
 	var cells := Vector2(board.dims[0], board.dims[1])
 	for layer in [land, wrecks]:
@@ -347,7 +356,7 @@ func _dress_board() -> void:
 	clouds.material.set_shader_parameter("spill", SPILL * scope)
 	var sky := cells * scope
 	land.material.set_shader_parameter("cells", sky)
-	land.material.set_shader_parameter("origin", board.get_meta("land"))
+	land.material.set_shader_parameter("origin", board.get_meta("land") * (LAND_SPAN - sky))
 	deck.dress(sky, cell_size / scope * get_viewport_transform().get_scale().x, board.get_meta("sky"))
 	clouds.material.set_shader_parameter("cells", sky)
 
@@ -535,7 +544,10 @@ func _draw_cross(cell: PackedInt32Array, age: float) -> void:
 		var kind := (first + i * dice.randi_range(1, 7)) % 8
 		var side := Vector2(1.0, 0.25) * dice.randf_range(0.72, 0.88) * cell_size
 		draw_set_transform(c, (0.25 + 0.5 * i) * PI + dice.randf_range(-0.2, 0.2), Vector2(1, [-1, 1][dice.randi() % 2]))
-		draw_texture_rect_region(STROKES, Rect2(-side / 2, side * Vector2(drawn, 1)), Rect2(0, kind * 64, 256 * drawn, 64))
+		var ink := Rect2(0, kind * 64, 256 * drawn, 64)
+		for way in TURNS:  # a pale edge, or the ink is lost among the ridges
+			draw_texture_rect_region(STROKES, Rect2(-side / 2 + way * cell_size * 0.03, side * Vector2(drawn, 1)), ink, HALO)
+		draw_texture_rect_region(STROKES, Rect2(-side / 2, side * Vector2(drawn, 1)), ink)
 	draw_set_transform(Vector2.ZERO)
 
 

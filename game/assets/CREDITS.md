@@ -15,4 +15,11 @@
 | `print_monster.webp` | Saint Brendan's sea monster, 1621 (Commons: "Sea Monster Chet Van Duzer") | Public domain |
 | `print_beluga.webp` | Hans Egede, *A Description of Greenland*, 1745, p. 64 | Public domain |
 
+## Land under the clouds
+`land_tint.webp` and `land_form.webp` were drawn for the game from real heights: [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/), Mapzen.
+- Europe terrain data produced using Copernicus data and information funded by the European Union - EU-DEM layers
+- Austria terrain data © offene Daten Österreichs – Digitales Geländemodell (DGM) Österreich
+- Global ETOPO1 terrain data U.S. National Oceanic and Atmospheric Administration
+- Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey
+
 Everything else was drawn for the game.
