@@ -5,6 +5,7 @@ extends RefCounted
 ## The fleet at home has no limit. Ships lost in a level stay lost, unless repaired; after the first they all come back.
 ## A ship is {length, weapon}. On the web, user:// lives in the browser storage and Godot writes it there when the file closes.
 
+const Clock := preload("res://core/clock.gd")
 const Rules := preload("res://core/match_rules.gd")
 const LEVELS := [preload("res://data/level_1.tres"), preload("res://data/level_2.tres"), preload("res://data/level_3.tres"), preload("res://data/level_4.tres"), preload("res://data/level_5.tres")]
 ## The expeditions, in order, and the hour of each level: they leave in the morning and end in the dark.
@@ -12,6 +13,7 @@ const EXPEDITIONS := [["Europa", ["alba", "giorno", "sera"]], ["Africa", ["alba"
 const STAGES := ["choose", "pick", "play", "repair", "won"]
 const START := [{"length": 3, "weapon": "radar"}, {"length": 2, "weapon": "missile"}, {"length": 2, "weapon": "missile"}]
 const REPAIRS := [1, 4, 5, 6]  # ships to repair or capture after each level: a win costs three or four, and the fleet must still grow
+const MEND := 600.0  # seconds of true time to repair a ship, for each of its cells
 const FORMAT := 3
 
 var path: String
@@ -22,6 +24,9 @@ var flying: Array = range(START.size())  # who fights this level, as indexes of 
 var lost: Array = []  # sunk in the level just won
 var spoils: Array = []  # the enemy ships of the level just won
 var departures: Array = [START.duplicate()]  # for each expedition open so far, the fleet it leaves with
+var clock := Clock.new()
+var port := Vector2.INF  # longitude and latitude of the harbour; INF until it is chosen
+var yard: Array = []  # ships under repair: {length, weapon, ready: the hour it flies again}
 var duel := {}  # the match in progress, as Match.to_dict gives it; empty between matches
 
 
@@ -109,6 +114,29 @@ func repair(picks: Array) -> void:
 	go_home()
 
 
+func settle_in(lon_lat: Vector2) -> void:
+	port = lon_lat
+	_save()
+
+
+## Puts a broken ship in the yard. False without the true hour: a repair must not start from an invented one.
+func mend(ship: Dictionary) -> bool:
+	if clock.now() == 0.0:
+		return false
+	yard.append({"length": ship.length, "weapon": ship.weapon, "ready": clock.now() + MEND * ship.length})
+	_save()
+	return true
+
+
+## Takes out of the yard the ships that are ready, and returns them.
+func collect() -> Array:
+	var done := yard.filter(func(s): return s.ready <= clock.now())
+	if not done.is_empty():
+		yard = yard.filter(func(s): return not done.has(s))
+		_save()
+	return done.map(func(s): return {"length": s.length, "weapon": s.weapon})
+
+
 ## Keeps the match in progress: closing the game costs no more than reopening it.
 func keep(match_log: Dictionary) -> void:
 	duel = match_log
@@ -133,7 +161,7 @@ func _go(to: String) -> void:
 func _save() -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:  # private browsing may refuse: the campaign goes on, unsaved
-		f.store_string(JSON.stringify({"format": FORMAT, "stage": stage, "level": level, "ships": ships, "flying": flying, "lost": lost, "spoils": spoils, "departures": departures, "duel": duel}))
+		f.store_string(JSON.stringify({"format": FORMAT, "stage": stage, "level": level, "ships": ships, "flying": flying, "lost": lost, "spoils": spoils, "departures": departures, "duel": duel, "hour": clock.now(), "port": [port.x, port.y] if port.is_finite() else [], "yard": yard}))
 		f.close()
 
 
@@ -178,3 +206,10 @@ func _load() -> void:
 		stage = "repair"
 	if d.get("duel") is Dictionary:
 		duel = d.duel
+	if d.get("hour") is float:
+		clock.set_to(d.hour)
+	if d.get("port") is Array and d.port.size() == 2 and d.port.all(func(v): return v is float):
+		port = Vector2(d.port[0], d.port[1])
+	for s in d.yard if d.get("yard") is Array else []:
+		if s is Dictionary and s.get("length") is float and LEVELS[0].shots().has(s.get("weapon")) and s.get("ready") is float:
+			yard.append({"length": int(s.length), "weapon": s.weapon, "ready": s.ready})

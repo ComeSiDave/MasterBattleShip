@@ -118,6 +118,24 @@ func test_a_campaign_won_when_it_was_shorter_goes_on() -> void:
 	_forget()
 
 
+func test_repairs_wait_for_the_true_hour() -> void:
+	var c := _started()
+	var ship := {"length": 3, "weapon": "radar"}
+	expect(not c.mend(ship) and c.yard.is_empty(), "no repair before the site tells the hour")
+	var hour := Campaign.Clock.read("Fri, 01 Jan 2027 10:42:25 GMT")
+	expect(hour == 1798800145.0 and Campaign.Clock.read("yesterday") == 0.0, "the hour of the site, got %s" % hour)
+	c.clock.set_to(hour)
+	expect(c.mend(ship) and c.collect().is_empty(), "it takes time")
+	c.settle_in(Vector2(12.5, 45.25))
+	var again := Campaign.new(PATH)
+	expect(again.port == c.port and again.yard.size() == 1 and again.collect().is_empty(), "shut and opened again, with no answer from the site: still waiting")
+	again.clock.set_to(hour + 29 * 60)
+	expect(again.collect().is_empty(), "three cells take half an hour")
+	again.clock.set_to(hour + 31 * 60)
+	expect(again.collect() == [ship] and Campaign.new(PATH).yard.is_empty(), "then it flies, once")
+	_forget()
+
+
 func test_level_data_is_sound() -> void:
 	for l in Campaign.LEVELS:
 		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_fleet.size() <= l.MAX_FLYING and l.title != "" and l.story != "", "a fleet that can fight: " + l.title)
