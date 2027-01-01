@@ -4,7 +4,7 @@ shader_type canvas_item;
 
 uniform sampler2D tint : filter_linear_mipmap, repeat_disable;
 uniform sampler2D form : filter_linear_mipmap, repeat_disable;  // slope x and y; height in the alpha, which compression leaves alone
-uniform vec4 holes[48];  // x, y, radius in cells, how clear 0..1
+uniform vec4 holes[64];  // x, y, radius in cells, how clear 0..1
 uniform int count = 0;
 uniform vec2 cells = vec2(10.0);
 uniform vec2 across = vec2(24.0, 18.0);  // cells the map covers

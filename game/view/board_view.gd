@@ -34,7 +34,7 @@ const WOUND := 0.75  # of the one that shows a ship
 const LONE := 0.36  # and of the one of a lone hit
 const OPEN_TIME := 3.0  # seconds before the vapour starts to close a hole, and to finish
 const HEAL_TIME := 10.0
-const WRECK_GAP := 0.85  # a wreck stays in sight: this much of its hole never closes
+const TORN := 0.85  # what a missile tears stays torn, over a wreck or over nothing: this much of the hole never closes
 const HOLLOW := 0.4  # a burning cell stays a hollow in the clouds, closed at the bottom
 const LIVE_FPS := 20.0  # the clouds move slowly: no need to redraw them at full speed
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
@@ -294,7 +294,7 @@ func _draw() -> void:
 		for cell in hits:
 			if clock - booms.get([board, cell], clock) > 0.3:
 				_draw_fire(self, _center(cell) + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
-	for cell in board.shots:  # what is left once the clouds have closed: a cross in ink, or black smoke
+	for cell in board.shots:  # what is left of a shot: a cross in ink, or black smoke
 		var age: float = clock - booms.get([board, cell], clock)
 		if board.shots[cell] == "miss":
 			_draw_cross(cell, age - OPEN_TIME)
@@ -370,9 +370,9 @@ func _stir() -> void:
 	deck.blow(_gusts(), holes, _smoke(), clock)
 
 
-## Holes still open: x, y, radius in cells of the clouds, and how clear the view is, 0..1. A missile tears the clouds and the
-## vapour closes them again; what stays is smoke or fire. A lone hit is only a small wound: its shape must not
-## tell which way the ship lies. The next hit on the same ship opens it wider, all along.
+## Holes still open: x, y, radius in cells of the clouds, and how clear the view is, 0..1. A missile tears the clouds for
+## good; over a ship still flying they close again, and smoke or fire stays. A lone hit is only a small wound: its shape
+## must not tell which way the ship lies. The next hit on the same ship opens it wider, all along.
 func _holes() -> PackedVector4Array:
 	var holes := PackedVector4Array()
 	var struck := {}  # hit cell -> [when to count from, how many hits, how much stays open]
@@ -383,11 +383,11 @@ func _holes() -> PackedVector4Array:
 		if ship.is_sunk():
 			last += FALL_TIME
 		for cell in ship.hits:
-			struck[cell] = [last, maxi(2, ship.hits.size()) if ship.is_sunk() else ship.hits.size(), WRECK_GAP if ship.is_sunk() else HOLLOW]
+			struck[cell] = [last, maxi(2, ship.hits.size()) if ship.is_sunk() else ship.hits.size(), TORN if ship.is_sunk() else HOLLOW]
 	var shots: Array = board.shots.keys()
 	shots.reverse()  # the latest first, in case there are too many
 	for cell in shots:
-		var info: Array = struck.get(cell, [booms.get([board, cell], clock), 0, 0.0])
+		var info: Array = struck.get(cell, [booms.get([board, cell], clock), 0, TORN])
 		var age: float = clock - info[0]
 		var clear := maxf(info[2], 1.0 - smoothstep(OPEN_TIME, OPEN_TIME + HEAL_TIME, age))
 		if info[1] < 2:

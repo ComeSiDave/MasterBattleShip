@@ -4,7 +4,7 @@ shader_type canvas_item;
 // Past the grid the clouds go on for a little, mirrored, and dissolve into the paper.
 
 uniform sampler2D sheet : filter_linear, repeat_disable;  // colours already multiplied by alpha
-uniform vec4 holes[48];  // x, y, radius in cells, how clear 0..1
+uniform vec4 holes[64];  // x, y, radius in cells, how clear 0..1
 uniform int count = 0;
 uniform vec2 cells = vec2(10.0);
 uniform float spill = 0.6;  // how far they go on, in cells

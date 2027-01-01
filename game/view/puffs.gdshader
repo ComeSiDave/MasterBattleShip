@@ -16,7 +16,7 @@ uniform vec2 field = vec2(14.0);  // the board and its margin: what leaves on on
 uniform vec4 gusts[64];  // x, y in cells; seconds since the gust got there; 1 where it bursts
 uniform vec2 ways[64];  // direction it blows; its length is the size of the gust
 uniform int count = 0;
-uniform vec4 holes[48];  // craters: x, y, radius in cells, how open 0..1
+uniform vec4 holes[64];  // craters: x, y, radius in cells, how open 0..1
 uniform int hole_count = 0;
 uniform vec4 sources[64];  // smoke: x, y; size of the plume, negative for a tuft that stays there; 0 black .. 1 grey
 uniform int source_count = 0;
