@@ -10,3 +10,4 @@ enemy_weapons = PackedStringArray("radar", "missile", "missile", "missile")
 title = "il convoglio"
 story = "Rotta stretta, e una nave da carico."
 ai_level = 2
+peaks = 3

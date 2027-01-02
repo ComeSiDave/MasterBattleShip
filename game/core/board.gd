@@ -9,6 +9,7 @@ var ships: Array = []
 var occupied := {}  # cell -> ship
 var luck := RandomNumberGenerator.new()  # which way balloons throw a ray; a match lends its own, to replay the same
 var shots := {}  # cell -> "miss" | "hit"
+var peaks := {}  # cells where a mountain comes through the clouds: both sides see them; no ship, no missile, and a ray never comes back
 
 
 func _init(p_dims: PackedInt32Array) -> void:
@@ -28,7 +29,7 @@ func place_ship(start: PackedInt32Array, step: PackedInt32Array, length: int) ->
 	var cells: Array[PackedInt32Array] = []
 	for k in length:
 		var cell := _offset(start, step, k)
-		if not in_bounds(cell) or _touches(cell):
+		if not in_bounds(cell) or peaks.has(cell) or _touches(cell):
 			return false
 		cells.append(cell)
 	var ship := Ship.new()
@@ -45,6 +46,19 @@ func place_ship(start: PackedInt32Array, step: PackedInt32Array, length: int) ->
 	for cell in cells:
 		occupied[cell] = ship
 	return true
+
+
+## Raises a range of `count` mountains, each beside the one before.
+func raise_peaks(count: int, rng: RandomNumberGenerator) -> void:
+	var at := PackedInt32Array()
+	for size in dims:
+		at.append(rng.randi_range(0, size - 1))
+	while peaks.size() < count:
+		peaks[at] = true
+		var near := neighbour_offsets(dims.size()).map(func(o): return _offset(at, o, 1)).filter(func(c): return in_bounds(c) and not peaks.has(c))
+		if near.is_empty():
+			return
+		at = near[rng.randi_range(0, near.size() - 1)]
 
 
 func clear() -> void:
@@ -92,7 +106,8 @@ func all_sunk() -> bool:
 ## Follows a radar ray entering the board at `start` with direction `dir`.
 ## Returns {exit: last cell inside, exit_dir: direction it leaves with, path: cells visited,
 ## echo: steps from the edge and back if it came home, -1 if it never leaves, else 0}.
-## Only a ray that starts inside the board can be trapped: it bounces between hulls back to where it began.
+## A ray that meets a mountain is lost. One that starts inside the board can be trapped too: it bounces between hulls
+## back to where it began. From outside the two look the same.
 func trace_ray(start: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
 	var pos := start
 	var d := dir
@@ -106,8 +121,8 @@ func trace_ray(start: PackedInt32Array, dir: PackedInt32Array) -> Dictionary:
 		if not in_bounds(next):
 			var home := pos == start and d == _offset(dir, dir, -2)
 			return {"exit": pos, "exit_dir": d, "path": path, "echo": path.size() + 1 if home else 0}
-		if next == start and d == dir:
-			return {"exit": pos, "exit_dir": d, "path": path, "echo": -1}
+		if (next == start and d == dir) or peaks.has(next):
+			return {"exit": start, "exit_dir": dir, "path": path, "echo": -1}
 		pos = next
 	push_error("Ray did not leave the board")
 	return {"exit": pos, "exit_dir": d, "path": path, "echo": 0}

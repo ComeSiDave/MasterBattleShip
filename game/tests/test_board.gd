@@ -119,3 +119,26 @@ func test_a_balloon_throws_a_ray_left_or_right() -> void:
 			sides[out.exit_dir] = true
 		expect(sides.size() == 2, "both ways, from %s" % [way])
 	expect(b.fire_missile(PackedInt32Array([2, 2])) == "sunk", "one hit is enough")
+
+
+func test_a_mountain_swallows_the_ray_and_carries_no_ship() -> void:
+	var b := Board.new(PackedInt32Array([6, 6]))
+	b.peaks[PackedInt32Array([3, 2])] = true
+	expect(not b.place_ship(PackedInt32Array([2, 2]), PackedInt32Array([1, 0]), 2), "no ship on a mountain")
+	expect(b.place_ship(PackedInt32Array([3, 3]), PackedInt32Array([1, 0]), 2), "right beside it is fine")
+	var t := b.trace_ray(PackedInt32Array([0, 2]), PackedInt32Array([1, 0]))
+	expect(t.echo == -1 and t.path.size() == 3 and t.exit == PackedInt32Array([0, 2]), "lost, and the answer does not say where")
+	expect(b.trace_ray(PackedInt32Array([0, 1]), PackedInt32Array([1, 0])).echo == 0, "the next row is clear")
+	b.clear()
+	expect(b.peaks.size() == 1, "mountains stay when the fleet is lifted")
+
+
+func test_mountains_stand_together() -> void:
+	var rng := RandomNumberGenerator.new()
+	for i in 50:
+		rng.seed = i
+		var b := Board.new(PackedInt32Array([8, 8]))
+		b.raise_peaks(5, rng)
+		expect(b.peaks.size() == 5, "all of them")
+		for p in b.peaks:
+			expect(b.peaks.keys().any(func(q): return q != p and maxi(absi(q[0] - p[0]), absi(q[1] - p[1])) == 1), "none alone")

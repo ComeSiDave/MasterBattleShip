@@ -1,6 +1,6 @@
 extends SceneTree
 ## AI against AI on a campaign level: godot --headless --path game -s res://tools/campaign_sim.gd -- 2 radar5,missile4,missile2 4 0
-## Arguments: level, fleet of the player (weapon and length), matches, first seed. A match takes ~15 s: run several at once,
+## Arguments: level, fleet of the player (weapon and length), matches, first seed, and mountains if not those of the level. A match takes ~15 s: run several at once,
 ## each from its own seed, and add up the lines.
 ## Side 0 is the player, played by the hard AI; side 1 plays at the level's own strength. Side 0 starts, as in the game.
 
@@ -15,6 +15,8 @@ func _init() -> void:
 	var fleet := Array(a[1].split(","))
 	rules.fleet = PackedInt32Array(fleet.map(func(s): return int(s.right(1))))
 	rules.weapons = PackedStringArray(fleet.map(func(s): return s.left(-1)))
+	if a.size() > 4:
+		rules.peaks = int(a[4])
 	var games := int(a[2])
 	var first := int(a[3])
 	var lost := 0  # ships of the player down in the matches won: what the repairs are for
@@ -26,7 +28,7 @@ func _init() -> void:
 		var m := Match.new(rules, 1000 + game)
 		m.place_random(1)  # the enemy first: same enemy fleets whatever the player carries
 		m.place_random(0)
-		var ais := [AI.new(rules.size, m.sides[1].fleet, 2), AI.new(rules.size, m.sides[0].fleet, rules.ai_level)]
+		var ais := [AI.new(rules.size, m.sides[1].fleet, 2, m.sides[1].board.peaks), AI.new(rules.size, m.sides[0].fleet, rules.ai_level, m.sides[0].board.peaks)]
 		for i in 2:
 			ais[i].rng.seed = 7 * game + i
 		while not m.is_over():

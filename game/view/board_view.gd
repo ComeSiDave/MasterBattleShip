@@ -24,6 +24,7 @@ const PAPER := Color("d8bd88")  # the chart, where it is most worn
 const Armory := preload("res://view/armory.gd")
 const InkBox := preload("res://view/ink_box.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
+const Peaks := preload("res://view/peaks.gd")
 const LAND := preload("res://view/land.gdshader")
 const LAND_TINT := preload("res://assets/land_tint.webp")  # the lakes of Lombardy, real heights
 const LAND_FORM := preload("res://assets/land_form.webp")
@@ -94,7 +95,9 @@ var clock := 0.0
 var land := _layer(LAND)
 var wrecks := _layer(null)
 var clouds := _layer(CLOUDS)
+var mountains := TextureRect.new()
 var deck := CloudDeck.new()
+var peaks := Peaks.new()
 var weapons: Array = []  # of each ship of the board, for its look
 var slip_box := InkBox.new(InkBox.TAG)
 var tags := {}  # ship -> [weapon, short text] on a paper slip
@@ -115,6 +118,12 @@ func _init() -> void:
 	wrecks.draw.connect(_draw_wrecks)
 	wrecks.clip_contents = true
 	add_child(deck)
+	add_child(peaks)
+	mountains.show_behind_parent = true
+	mountains.mouse_filter = MOUSE_FILTER_IGNORE
+	mountains.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	mountains.texture = peaks.get_texture()
+	add_child(mountains)
 	clouds.material.set_shader_parameter("sheet", deck.get_texture())
 	land.material.set_shader_parameter("tint", LAND_TINT)
 	land.material.set_shader_parameter("form", LAND_FORM)
@@ -155,6 +164,7 @@ func show_where(what: String) -> void:
 ## The hour of the day, one of CloudDeck.HOURS.
 func light(hour: String) -> void:
 	deck.light(hour)
+	peaks.light(hour)
 	for key in ["deep", "sun"]:
 		clouds.material.set_shader_parameter(key, CloudDeck.HOURS[hour][key])
 	for key in ["c_light", "c_shade", "deep", "sun"]:
@@ -358,6 +368,11 @@ func _dress_board() -> void:
 	land.material.set_shader_parameter("origin", board.get_meta("land") * (LAND_SPAN - sky))
 	deck.dress(sky, cell_size / scope * get_viewport_transform().get_scale().x, board.get_meta("sky"))
 	clouds.material.set_shader_parameter("cells", sky)
+	mountains.visible = not board.peaks.is_empty()
+	if mountains.visible:
+		mountains.position = Vector2.ONE * cell_size * (FRAME - Peaks.SPILL)
+		mountains.size = (cells + Vector2.ONE * 2 * Peaks.SPILL) * cell_size
+		peaks.dress(board.peaks, cells, cell_size * get_viewport_transform().get_scale().x, board.get_meta("sky"))
 
 
 ## Everything that moves the clouds now: the wind, the radar, the missiles.
@@ -627,7 +642,7 @@ func _draw_reach() -> void:
 	if shown == "cells":
 		for x in board.dims[0]:
 			for y in board.dims[1]:
-				if not board.shots.has(PackedInt32Array([x, y])):
+				if not board.shots.has(PackedInt32Array([x, y])) and not board.peaks.has(PackedInt32Array([x, y])):
 					_corners(_rect(Vector2i(x, y)), Color(INK, seen * (0.6 + 0.4 * beat)), 0.36 + 0.05 * beat)
 		return
 	var taken := _taken()
@@ -635,10 +650,16 @@ func _draw_reach() -> void:
 		for i in board.dims[1 - axis]:
 			for side in 2:
 				var cell := Vector2i(-1 if side == 0 else board.dims[0], i) if axis == 0 else Vector2i(i, -1 if side == 0 else board.dims[1])
-				if taken.has(cell):
+				if taken.has(cell) or _blocked(cell):
 					continue
 				var out := (Vector2.LEFT if axis == 0 else Vector2.UP) * (1 - 2 * side)
 				_draw_way(cell, -out, seen * (0.65 + 0.35 * beat), 1.0 + 0.3 * beat)
+
+
+## True if a mountain stands right behind this cell of the margin: nothing goes in from there.
+func _blocked(cell: Vector2i) -> bool:
+	var inside := cell.clamp(Vector2i.ZERO, Vector2i(board.dims[0] - 1, board.dims[1] - 1))
+	return board.peaks.has(PackedInt32Array([inside.x, inside.y]))
 
 
 ## Cells of the margin that already have a mark.
@@ -676,6 +697,8 @@ func _draw_ways() -> void:
 		for end in [-1, last[axis]]:
 			var way := along * (1 if end < 0 else -1)
 			var cell := Vector2i(end, cross.y) if axis == 0 else Vector2i(cross.x, end)
+			if _blocked(cell):
+				continue
 			_draw_way(cell + Vector2i(way) if taken.has(cell) else cell, way, 1.0, 1.7)
 
 
@@ -775,7 +798,7 @@ func _draw_aim() -> void:
 	draw_rect(_rect(aim), INK, false, 3)
 	for i in 4:
 		var cell := aim + Vector2i(TURNS[i])
-		if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(cell):
+		if Rect2i(0, 0, board.dims[0], board.dims[1]).has_point(cell) and not _blocked(cell):
 			draw_rect(_rect(cell), Color(CREAM, 0.8))
 			_draw_way(cell, TURNS[i], 1.0, 1.7)
 
@@ -841,6 +864,11 @@ func _rect(cell: Vector2i) -> Rect2:
 func _mark_at(cell: Vector2i) -> Vector2:
 	var inside := cell.clamp(Vector2i.ZERO, Vector2i(board.dims[0] - 1, board.dims[1] - 1))
 	return _rect(cell).get_center() + Vector2(inside - cell) * cell_size * (0.5 - FRAME * 0.5)
+
+
+## Where a cell, or a mark of the margin, is on the screen.
+func spot(cell: Vector2i) -> Vector2:
+	return get_global_transform() * _mark_at(cell)
 
 
 ## Text centred on a point; `size` is for full-size cells.

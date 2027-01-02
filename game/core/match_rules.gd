@@ -9,6 +9,8 @@ const SPARE := 2  # missiles a ship can waste and still sink two like itself
 const MAX_FLYING := 5  # ships of a side in one battle; the fleet at home has no limit
 const MIN_SIDE := 5  # smallest and largest side of a sky
 const MAX_SIDE := 14
+const PEAKS := 0.05  # of the sky taken by mountains in a free match, from 7 x 7 up
+const MAX_PEAKS := 5
 const DENSITY := 0.17  # of the sky taken by ships in a free match, at most: 5 4 3 2 1 on 10 x 10
 
 @export var size := PackedInt32Array([10, 10])
@@ -16,6 +18,7 @@ const DENSITY := 0.17  # of the sky taken by ships in a free match, at most: 5 4
 @export var weapons := PackedStringArray(["missile", "radar", "missile", "radar", "missile"])  # one per ship of the fleet
 @export var enemy_fleet := PackedInt32Array()  # side 1; empty: the same as side 0
 @export var enemy_weapons := PackedStringArray()
+@export var peaks := 0  # mountains in each sky
 ## Shots for each cell of a ship: the bigger, the more it carries, and the easier it is to find.
 @export var missiles := 2
 @export var radars := 2
@@ -47,6 +50,7 @@ func loadout(length: int, weapon: String) -> Dictionary:
 static func sized(width: int, height: int) -> Resource:
 	var r: Resource = load("res://core/match_rules.gd").new()
 	r.size = PackedInt32Array([width, height])
+	r.peaks = mini(roundi(width * height * PEAKS), MAX_PEAKS) if width * height >= 49 else 0
 	var room := roundi(width * height * DENSITY)
 	var longest := clampi(int(sqrt(width * height) / 2), 2, 5)
 	var ships := []

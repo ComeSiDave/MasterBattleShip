@@ -24,6 +24,7 @@ var flying: Array = range(START.size())  # who fights this level, as indexes of 
 var lost: Array = []  # sunk in the level just won
 var spoils: Array = []  # the enemy ships of the level just won
 var departures: Array = [START.duplicate()]  # for each expedition open so far, the fleet it leaves with
+var taught: Array = []  # lessons already given, see view/main.gd; a new campaign does not repeat them
 var clock := Clock.new()
 var port := Vector2.INF  # longitude and latitude of the harbour; INF until it is chosen
 var yard: Array = []  # ships under repair: {length, weapon, ready: the hour it flies again}
@@ -137,6 +138,12 @@ func collect() -> Array:
 	return done.map(func(s): return {"length": s.length, "weapon": s.weapon})
 
 
+func teach(lesson: String) -> void:
+	if not taught.has(lesson):
+		taught.append(lesson)
+		_save()
+
+
 ## Keeps the match in progress: closing the game costs no more than reopening it.
 func keep(match_log: Dictionary) -> void:
 	duel = match_log
@@ -161,7 +168,7 @@ func _go(to: String) -> void:
 func _save() -> void:
 	var f := FileAccess.open(path, FileAccess.WRITE)
 	if f:  # private browsing may refuse: the campaign goes on, unsaved
-		f.store_string(JSON.stringify({"format": FORMAT, "stage": stage, "level": level, "ships": ships, "flying": flying, "lost": lost, "spoils": spoils, "departures": departures, "duel": duel, "hour": clock.now(), "port": [port.x, port.y] if port.is_finite() else [], "yard": yard}))
+		f.store_string(JSON.stringify({"format": FORMAT, "stage": stage, "level": level, "ships": ships, "flying": flying, "lost": lost, "spoils": spoils, "departures": departures, "duel": duel, "hour": clock.now(), "port": [port.x, port.y] if port.is_finite() else [], "yard": yard, "taught": taught}))
 		f.close()
 
 
@@ -206,6 +213,8 @@ func _load() -> void:
 		stage = "repair"
 	if d.get("duel") is Dictionary:
 		duel = d.duel
+	if d.get("taught") is Array:
+		taught = d.taught.filter(func(l): return l is String)
 	if d.get("hour") is float:
 		clock.set_to(d.hour)
 	if d.get("port") is Array and d.port.size() == 2 and d.port.all(func(v): return v is float):

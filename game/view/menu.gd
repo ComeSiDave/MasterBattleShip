@@ -11,7 +11,7 @@ const SWING := 5.0  # seconds between one gust on the needle and the next
 const IDLE := 5.0  # seconds without a touch before the wind takes it
 const REST := 1.0  # seconds it takes to come to rest
 const WIND := Vector2(0.64, -0.77)  # as on the clouds, see CloudDeck.WIND
-const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, resta solo una freccia. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
+const HELP := "Tocca una casella: parte un missile.\n\nTocca il bordo: parte il radar. Entra, rimbalza sulle navi ed esce. I due segni con lo stesso numero dicono da dove è entrato e da dove è uscito.\n\nSe torna indietro, resta solo una freccia. Una mongolfiera lo butta di lato, a destra o a sinistra a caso.\n\nLe montagne fermano radar e razzi: il radar non torna più. Lì non ci sono navi e non si tira.\n\nLa X è un colpo a vuoto, il fumo è una nave colpita. Una fila tratteggiata: lì una nave si è fatta sentire.\n\nIn rosso, quello che fa il nemico."
 
 var rose := TextureButton.new()
 var hub := Vector2.ZERO

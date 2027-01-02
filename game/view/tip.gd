@@ -7,7 +7,9 @@ const STAY := 4.0  # seconds
 const PAPER := Color("e3cb97")
 
 var words := Label.new()
+var box := VBoxContainer.new()  # the words, and what somebody adds below them
 var left := 0.0
+var stays := false  # until somebody takes it away
 
 
 func _init() -> void:
@@ -22,7 +24,9 @@ func _init() -> void:
 	add_theme_stylebox_override("panel", plate)
 	words.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	words.autowrap_mode = TextServer.AUTOWRAP_WORD
-	add_child(words)
+	box.mouse_filter = MOUSE_FILTER_IGNORE
+	box.add_child(words)
+	add_child(box)
 	hide()
 
 
@@ -43,11 +47,13 @@ func say(near: Rect2, text: String) -> void:
 
 
 func _process(delta: float) -> void:
+	if stays:
+		return
 	left -= delta
 	if left <= 0.0:
 		hide()
 
 
 func _input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.pressed:
+	if event is InputEventMouseButton and event.pressed and not stays:
 		hide()

@@ -23,3 +23,5 @@
 - Global GMTED2010 and SRTM terrain data courtesy of the U.S. Geological Survey
 
 Everything else was drawn for the game.
+
+`peaks_tint.webp` and `peaks_form.webp` were drawn for the game from the same real heights (Terrain Tiles). `hand.png` was drawn for the game.

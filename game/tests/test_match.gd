@@ -10,7 +10,7 @@ func _ai_match(match_seed: int, rules: Resource = RULES) -> Match:
 	var m := Match.new(rules, match_seed)
 	m.place_random(0)
 	m.place_random(1)
-	var ais := [AI.new(rules.size, m.sides[1].fleet, 2), AI.new(rules.size, m.sides[0].fleet, 2)]
+	var ais := [AI.new(rules.size, m.sides[1].fleet, 2, m.sides[1].board.peaks), AI.new(rules.size, m.sides[0].fleet, 2, m.sides[0].board.peaks)]
 	for i in 2:
 		ais[i].rng.seed = match_seed + i
 	for step in 1000:
@@ -391,3 +391,43 @@ func test_a_match_with_balloons_replays_the_same() -> void:
 	for i in 12:
 		m.fire_radar(PackedInt32Array([i % 6, 0]), PackedInt32Array([0, 1]))
 	expect(Match.replay(r, 5, m.commands).sides[0].rays == m.sides[0].rays, "the balloons throw the rays the same way")
+
+
+func _mountains(count: int) -> Resource:
+	var r: Resource = RULES.duplicate()
+	r.peaks = count
+	return r
+
+
+func test_nothing_is_fired_at_a_mountain() -> void:
+	var m := Match.new(_mountains(0), 1)
+	m.place_random(0)
+	m.place_random(1)
+	var b = m.sides[1].board
+	var free: PackedInt32Array = Match.Board.all_cells(m.rules.size).filter(func(c): return not b.occupied.has(c) and c[0] == 0)[0]
+	b.peaks[free] = true
+	expect(m.fire_missile(free).is_empty(), "no missile")
+	expect(m.fire_radar(free, PackedInt32Array([1, 0])).is_empty(), "no radar right into it")
+	expect(m.fire_rocket(free, PackedInt32Array([1, 0])).is_empty(), "no rocket")
+	expect(m.turn == 0 and m.commands.size() == 2, "and the turn is not lost")
+
+
+func test_a_rocket_ends_on_a_mountain() -> void:
+	var m := Match.new(_mountains(0), 1)
+	m.sides[0].ammo[0].rocket = 1
+	m.place_random(0)
+	for k in m.sides[1].fleet.size():
+		m.place_ship(1, PackedInt32Array([5, k * 2]), PackedInt32Array([1, 0]))
+	m.sides[1].board.peaks[PackedInt32Array([3, 0])] = true
+	var e := m.fire_rocket(PackedInt32Array([0, 0]), PackedInt32Array([1, 0]))
+	expect(e.result == "miss" and not e.has("cell") and e.path.size() == 3, "it strikes nobody behind it")
+
+
+func test_a_match_among_mountains_ends_and_replays() -> void:
+	var m := _ai_match(11, _mountains(5))
+	expect(m.is_over(), "somebody wins")
+	for s in m.sides:
+		expect(s.board.peaks.size() == 5, "five mountains a side")
+		expect(not s.board.shots.keys().any(func(c): return s.board.peaks.has(c)), "the AI never wastes a shot on them")
+	var copy = Match.from_dict(JSON.parse_string(JSON.stringify(m.to_dict())))
+	expect(_snapshot(copy) == _snapshot(m), "the same match again, mountains too")

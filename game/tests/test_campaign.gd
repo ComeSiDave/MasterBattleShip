@@ -141,3 +141,11 @@ func test_level_data_is_sound() -> void:
 		expect(l.enemy_fleet.size() == l.enemy_weapons.size() and l.enemy_fleet.size() <= l.MAX_FLYING and l.title != "" and l.story != "", "a fleet that can fight: " + l.title)
 	expect(Campaign.REPAIRS.size() == Campaign.LEVELS.size() - 1, "repairs after every level but the last")
 	expect(Campaign.first_level(Campaign.EXPEDITIONS.size()) == Campaign.LEVELS.size(), "every level belongs to an expedition")
+
+
+func test_a_lesson_is_given_once() -> void:
+	var c := _started()
+	c.teach("radar")
+	c.restart()
+	expect(Campaign.new(PATH).taught == ["radar"], "remembered, even in a new campaign")
+	_forget()

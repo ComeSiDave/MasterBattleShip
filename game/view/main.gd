@@ -15,6 +15,7 @@ const FreeScreen := preload("res://view/free_screen.gd")
 const Engraving := preload("res://view/engraving.gd")
 const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
+const Lesson := preload("res://view/lesson.gd")
 const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
 const Tip := preload("res://view/tip.gd")
@@ -60,6 +61,7 @@ var own_side: BoxContainer
 var restart_button := Button.new()
 var note := ""  # what the last thing done by hand came to
 var leak := ""  # what it gave away
+var last := {}  # what it came to, see Match.play
 var sure := ""  # the entry of the menu that has asked once, before throwing the match away
 var hand := ""  # the weapon picked from the chips; none: missile on a cell, radar on the edge
 var chips := {}  # weapon -> its button, with the shots left
@@ -68,6 +70,7 @@ var chip_scroll := ScrollContainer.new()  # more than two weapons slide sideways
 var holding := ""  # the weapon under the finger
 var told := false  # and whether it has already said how it is used
 var tip := Tip.new()
+var lesson := Lesson.new()
 var engraving := Engraving.new()
 var feel := Feel.new()
 var root := VBoxContainer.new()
@@ -206,6 +209,7 @@ func _ready() -> void:
 	zoom_view.set_process(false)
 	trips.chosen.connect(func(trip): trips.hide(); campaign.set_out(trip); _continue())
 	add_child(tip)
+	add_child(lesson)
 	add_child(trips)  # below the menu: the rose can be touched there too
 	_fill_menu()
 	add_child(menu)
@@ -370,6 +374,7 @@ func _resume(d: Dictionary) -> void:
 	if d.get("format") != Match.FORMAT or Match.from_dict(d).to_dict().rules != m.to_dict().rules:
 		return  # none, or saved before the level changed: it starts over
 	m = Match.new(m.rules, int(d.seed))
+	players[1].ai = AI.new(m.rules.size, m.sides[0].fleet, players[1].ai.level, m.sides[0].board.peaks)  # the mountains are not where they were
 	for c in d.commands:
 		var e := m.apply(c)
 		if e.get("side") == 1:
@@ -399,7 +404,7 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	_zoom_away()
 	players = [{"name": "Giocatore 1", "ai": null}, {"name": "Giocatore 2", "ai": null}]
 	if vs_ai:
-		players = [{"name": "Tu", "ai": null}, {"name": "Nemico", "ai": AI.new(rules.size, m.sides[0].fleet, ai)}]
+		players = [{"name": "Tu", "ai": null}, {"name": "Nemico", "ai": AI.new(rules.size, m.sides[0].fleet, ai, m.sides[0].board.peaks)}]
 	m.place_random(1)
 	m.place_random(0)  # ready to fly: who wants to can still move everything
 	placing = 0
@@ -409,6 +414,7 @@ func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	_say("")
 	overlay.hide()
 	_refresh()
+	_teach()
 
 
 # --- Placement ---
@@ -428,6 +434,7 @@ func _moved(i: int, by: Vector2i) -> Array:
 func _lay(spots: Array, for_good := true) -> bool:
 	var fleet: Array = m.sides[placing].fleet
 	var draft := Match.Board.new(m.rules.size)
+	draft.peaks = m.sides[placing].board.peaks
 	for i in spots.size():
 		if not draft.place_ship(_cell(spots[i][0]), _cell(spots[i][1]), fleet[i]):
 			return false
@@ -473,6 +480,98 @@ func _on_ready() -> void:
 		note = ""
 		_say("")
 		_refresh()
+		if level == 0:
+			campaign.teach("ships")
+		_teach()
+
+
+# --- Lessons ---
+
+## The next thing to learn, if there is one: how to lay the fleet, the radar, the missile, and the mountains when they appear.
+func _teach() -> void:
+	lesson.put_away()
+	await get_tree().process_frame  # the boards find their place first
+	await get_tree().process_frame
+	if level < 0 or players[1].ai == null or trips.visible or fleet_screen.visible:
+		return
+	if phase == Phase.PLACE and _to_learn("ships"):
+		var cells: Array = m.sides[0].board.ships[0].cells
+		lesson.show_how(own_view.get_global_rect(), "Trascina le navi dove vuoi. Con un tocco girano", own_view.spot(_v(cells[cells.size() / 2])), Vector2(own_view.cell_size * (1.5 if cells[0][0] < m.rules.size[0] / 2 else -1.5), 0))
+	elif phase == Phase.PLAY and m.turn == 0:
+		var foe = m.sides[1].board
+		if _to_learn("radar"):
+			if _to_learn("rays"):
+				await lesson.show_radar()
+				campaign.teach("rays")
+				_teach()
+				return
+			lesson.show_how(target_view.get_global_rect(), "Le navi nemiche sono sotto le nuvole. Tocca il bordo: parte il radar", target_view.spot(_good_edge()))
+		elif _to_learn("missile"):
+			var hull := _hull_on(m.sides[0].rays[-1].path) if not m.sides[0].rays.is_empty() else BoardView.NO_AIM
+			if hull != BoardView.NO_AIM:
+				lesson.follow(_way(m.sides[0].rays[-1]), true)
+			lesson.show_how(target_view.get_global_rect(), "Ora il missile: tocca una casella" if hull == BoardView.NO_AIM else "Il radar ha urtato qualcosa qui. Tocca la casella: parte il missile", target_view.spot(hull) if hull != BoardView.NO_AIM else Vector2.INF)
+		elif not foe.peaks.is_empty() and not campaign.taught.has("mountains"):
+			campaign.teach("mountains")
+			lesson.explain(target_view.get_global_rect(), "Montagne! Il radar che ci finisce contro non torna più. Lì non ci sono navi e non si tira")
+
+
+func _to_learn(what: String) -> bool:
+	return level == 0 and not campaign.taught.has(what)
+
+
+## What the first radar and the first missile came to, told before the enemy answers.
+func _explain(e: Dictionary) -> void:
+	var what: String = e.get("weapon", "")
+	if what not in ["radar", "missile"] or not _to_learn(what):
+		return
+	campaign.teach(what)
+	var text := "Colpita! Le navi sono lunghe: cerca qui attorno"
+	if what == "radar":
+		var ray: Dictionary = m.sides[0].rays[-1]
+		var clear: bool = not ray.path.any(func(c): return m.sides[1].board.occupied.has(c))
+		text = "È uscito dritto: qui non ha urtato navi" if clear else "È rimasto intrappolato tra le navi" if e.echo < 0 else "È tornato indietro: su questa linea c'è una nave" if e.echo > 0 else "È uscito di lato: una nave lo ha deviato. I due segni uguali dicono da dove è entrato e da dove è uscito"
+		await get_tree().create_timer(BoardView.ECHO_TIME + 0.3).timeout
+		if ray.echo >= 0:
+			lesson.follow(_way(ray))
+	elif e.result == "miss":
+		text = "A vuoto. La X ricorda dove hai già tirato"
+	elif e.result == "sunk":
+		text = "Abbattuta! Buttale giù tutte e hai vinto"
+	await lesson.explain(target_view.get_global_rect(), text)
+
+
+## Where a ray ran, from edge to edge, on the screen: only where it starts, turns and ends.
+func _way(ray: Dictionary) -> PackedVector2Array:
+	var cells: Array = [_v(ray.start) - _v(ray.dir)] + ray.path.map(_v) + [_v(ray.exit) + _v(ray.exit_dir)]
+	var out := PackedVector2Array()
+	for i in cells.size():
+		if i == 0 or i == cells.size() - 1 or cells[i] - cells[i - 1] != cells[i + 1] - cells[i]:
+			out.append(target_view.spot(cells[i]))
+	for end in [[0, 1], [-1, -2]]:  # free of the marks in the margin
+		out[end[0]] = out[end[0]].move_toward(out[end[1]], target_view.cell_size * 0.5)
+	return out
+
+
+## An edge whose radar has something to tell: it meets one cell of a ship, and only one.
+func _good_edge() -> Vector2i:
+	var w: int = m.rules.size[0]
+	var h: int = m.rules.size[1]
+	for i in w * h:
+		for way: Vector2i in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
+			var start := Vector2i(0 if way.x > 0 else w - 1, i) if way.x != 0 else Vector2i(i, 0 if way.y > 0 else h - 1)
+			if start.x < w and start.y < h and _hull_on(m.sides[1].board.trace_ray(_cell(start), _cell(way)).path) != BoardView.NO_AIM:
+				return start - way
+	return Vector2i(-1, h / 2)
+
+
+## The cell of the only hull a ray met, or NO_AIM.
+func _hull_on(path: Array) -> Vector2i:
+	var met := {}
+	for c in path:
+		if m.sides[1].board.occupied.has(c):
+			met[c] = true
+	return _v(met.keys()[0]) if met.size() == 1 else BoardView.NO_AIM
 
 
 # --- Turns ---
@@ -550,7 +649,7 @@ func _on_target(cell: PackedInt32Array) -> void:
 		return
 	if hand in EDGE:
 		_cross(at)
-	elif m.sides[1 - m.turn].board.shots.has(cell):
+	elif m.sides[1 - m.turn].board.shots.has(cell) or m.sides[1 - m.turn].board.peaks.has(cell):
 		feel.play("no")
 	elif hand in ["", "missile"]:
 		_human_move({"weapon": "missile", "cell": cell})
@@ -578,7 +677,10 @@ func _human_move(move: Dictionary) -> void:
 	if m.commands.size() > before:
 		_put_away()
 		note = message
+		lesson.put_away()
 		_after_move(leak if players[1].ai else message)
+	else:  # into a mountain
+		_not_there()
 
 
 ## Plays a move for the side whose turn it is, tells that side's AI what it saw, and returns the
@@ -588,6 +690,7 @@ func _fire(move: Dictionary) -> String:
 	var e := m.play(move)
 	if e.is_empty():
 		return ""
+	last = e
 	if who.ai:
 		who.ai.observe(e)
 	elif players[1].ai:
@@ -646,6 +749,7 @@ func _after_move(message: String) -> void:
 		_say(message)
 		_refresh()
 		var now := m
+		await _explain(last)
 		await get_tree().create_timer(REPLY).timeout  # your shot first: thinking freezes the picture for a moment
 		if m == now and not m.is_over():  # nobody gave up in the meantime
 			await _zoom_in()
@@ -659,6 +763,7 @@ func _after_move(message: String) -> void:
 		_keep()
 		_say(message)
 		_refresh()
+		_teach()
 
 
 ## In portrait the own board is too small to see where the enemy strikes: it grows over the other one, stays
@@ -705,6 +810,7 @@ func _place_zoom(t: float) -> void:
 
 func _finish(message: String) -> void:
 	phase = Phase.LAST
+	lesson.put_away()
 	_say(message)
 	if level >= 0 and m.winner == 0:  # saved now: the app may close on the last shot
 		campaign.win(m.sides[0].board.ships.map(func(s): return s.is_sunk()))

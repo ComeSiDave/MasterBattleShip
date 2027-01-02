@@ -36,6 +36,8 @@ func _init(p_rules: Resource, p_seed: int) -> void:
 			"lines": [],
 		})
 		sides[i].board.luck = rng
+		if rules.peaks > 0:
+			sides[i].board.raise_peaks(rules.peaks, rng)
 
 
 static func replay(p_rules: Resource, p_seed: int, p_commands: Array):
@@ -180,7 +182,7 @@ func to_dict() -> Dictionary:
 	return {
 		"format": FORMAT,
 		"seed": rng_seed,
-		"rules": {"size": Array(rules.size), "fleet": Array(rules.fleet), "weapons": Array(rules.weapons), "enemy_fleet": Array(rules.enemy_fleet), "enemy_weapons": Array(rules.enemy_weapons), "shots": rules.shots()},
+		"rules": {"size": Array(rules.size), "fleet": Array(rules.fleet), "weapons": Array(rules.weapons), "enemy_fleet": Array(rules.enemy_fleet), "enemy_weapons": Array(rules.enemy_weapons), "peaks": rules.peaks, "shots": rules.shots()},
 		"commands": commands,
 		"winner": winner,
 	}
@@ -193,6 +195,7 @@ static func from_dict(d: Dictionary):
 	r.weapons = PackedStringArray(d.rules.weapons)
 	r.enemy_fleet = PackedInt32Array(d.rules.enemy_fleet)
 	r.enemy_weapons = PackedStringArray(d.rules.enemy_weapons)
+	r.peaks = int(d.rules.get("peaks", 0))
 	for weapon in d.rules.shots:
 		r.set(weapon + "s", int(d.rules.shots[weapon]))
 	return replay(r, int(d.seed), d.commands)
@@ -215,10 +218,10 @@ func _missile(c: Dictionary) -> Dictionary:
 	var opp: Dictionary = sides[1 - turn]
 	var cell := _v(c.cell)
 	var shooter := _shooter(c.type)
-	if is_over() or shooter < 0 or not opp.board.in_bounds(cell) or opp.board.shots.has(cell):
+	if is_over() or shooter < 0 or not _open(opp.board, cell) or opp.board.shots.has(cell):
 		return {}
-	if c.type == "lookout" and not opp.board.in_bounds(opp.board._offset(cell, _v(c.dir), 1)):
-		return {}  # it would look straight off the board
+	if c.type == "lookout" and not _open(opp.board, opp.board._offset(cell, _v(c.dir), 1)):
+		return {}  # it would look straight off the board, or into a mountain
 	me.ammo[shooter][c.type] -= 1
 	var event := _strike(cell, shooter)
 	event.merge({"weapon": c.type, "side": turn})
@@ -227,27 +230,33 @@ func _missile(c: Dictionary) -> Dictionary:
 	return _log(c, _end_turn(event))
 
 
-## A rocket skims straight in from the edge, past the cells already hit, and strikes the first hull it meets.
-## No `cell` in the event: it met nothing, the whole line is empty.
+## A cell of the sky, with no mountain in it.
+func _open(board, cell: PackedInt32Array) -> bool:
+	return board.in_bounds(cell) and not board.peaks.has(cell)
+
+
+## A rocket skims straight in from the edge, past the cells already hit, and strikes the first hull it meets, or ends on a mountain.
+## No `cell` in the event: it met no ship, the whole path is empty.
 func _rocket(c: Dictionary) -> Dictionary:
 	var me: Dictionary = sides[turn]
 	var board = sides[1 - turn].board
 	var start := _v(c.start)
 	var dir := _v(c.dir)
 	var shooter := _shooter("rocket")
-	if is_over() or shooter < 0 or not board.in_bounds(start) or board.in_bounds(board._offset(start, dir, -1)):
+	if is_over() or shooter < 0 or not _open(board, start) or board.in_bounds(board._offset(start, dir, -1)):
 		return {}
 	me.ammo[shooter]["rocket"] -= 1
 	var path: Array[PackedInt32Array] = []
 	var pos := start
-	while board.in_bounds(pos):
+	var struck := false
+	while _open(board, pos):
 		path.append(pos)
 		if board.occupied.has(pos) and not board.shots.has(pos):
+			struck = true
 			break
 		pos = board._offset(pos, dir, 1)
-	var struck: bool = board.in_bounds(pos)
 	# For the chart it is a ray that goes straight through, or one that never comes out.
-	me.rays.append({"start": start, "dir": dir, "exit": path[-1], "exit_dir": dir, "echo": -1 if struck else 0, "path": path, "dropped": false, "rocket": true})
+	me.rays.append({"start": start, "dir": dir, "exit": path[-1], "exit_dir": dir, "echo": -1 if board.in_bounds(pos) else 0, "path": path, "dropped": false, "rocket": true})
 	var event := _strike(pos, shooter) if struck else {"result": "miss"}
 	event.merge({"weapon": "rocket", "side": turn, "start": start, "dir": dir, "path": path})
 	return _log(c, _end_turn(event))
@@ -259,7 +268,7 @@ func _salvo(c: Dictionary) -> Dictionary:
 	var cell := _v(c.cell)
 	var other := _v(c.other)
 	var shooter := _shooter("salvo")
-	if is_over() or shooter < 0 or cell == other or [cell, other].any(func(p): return not board.in_bounds(p) or board.shots.has(p)):
+	if is_over() or shooter < 0 or cell == other or [cell, other].any(func(p): return not _open(board, p) or board.shots.has(p)):
 		return {}
 	sides[turn].ammo[shooter].salvo -= 1
 	var event := _strike(cell, shooter)
@@ -310,7 +319,7 @@ func _radar(c: Dictionary) -> Dictionary:
 	var opp: Dictionary = sides[1 - turn]
 	var start := _v(c.start)
 	var shooter := _shooter("radar")
-	if is_over() or shooter < 0 or not opp.board.in_bounds(start):
+	if is_over() or shooter < 0 or not _open(opp.board, start):
 		return {}
 	me.ammo[shooter]["radar"] -= 1
 	var event := _cast(start, _v(c.dir))

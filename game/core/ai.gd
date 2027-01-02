@@ -13,7 +13,9 @@ const ENOUGH := 300
 const CHASE := 1.5  # how much a cell beside an open hit is worth, against its odds alone
 const KEEP := 4
 const BALLOON := -1  # the direction of a ship of one cell: it throws a ray left or right by chance
-const TRAPPED := -1  # the answer of a lookout ray that never leaves
+const TRAPPED := -1  # the answer of a ray that never leaves
+const OUT := -1  # what lies past the last cell, and on a mountain
+const PEAK := -2
 const LOOKS := 12  # cells weighed for a lookout
 const STRICT := 2.5  # how unlikely a fleet becomes for each clue it fails to explain
 
@@ -31,22 +33,25 @@ var open_hits := {}  # hit cells of ships not sunk yet
 var sure := {}  # cells where the flak stopped a shot: a ship is there, still whole
 var lines := []  # {axis, at}: rows and columns where an enemy ship was heard
 var empty := {}  # cells known to hold no ship
+var peaks: Dictionary  # cells with a mountain, in plain sight
 var rays := []  # every radar observation: {start, dir, exit, exit_dir, echo, fallen: wrecks already down by then}
 var sunk_ships := []  # {start, step, length}: wrecks fall and stop deflecting, but older rays did meet them
 # Tables for the deduction. Cells are numbers here; a heading is axis * 2, plus 1 when it goes backwards.
 var hints := {}  # cell numbers where one hull alone would explain a ray
 var id := {}  # cell -> number
-var hop := PackedInt32Array()  # [cell * headings + heading] -> next cell, or -1 off the board
+var hop := PackedInt32Array()  # [cell * headings + heading] -> next cell, OUT or PEAK
 var turned := []  # [ship direction][heading] -> heading after the hull
 var placements := {}  # length -> [{cells, halo: cells plus neighbours, step}]
 var met := 0  # balloons on the way of the last ray traced
 var fleets := []  # the walkers: {ships: placement per fleet slot, at: cell -> slot + 1 or 0}
 
 
-func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int) -> void:
+func _init(p_dims: PackedInt32Array, p_fleet: Array, p_level: int, p_peaks := {}) -> void:
 	dims = p_dims
 	fleet = p_fleet.duplicate()
 	level = p_level
+	peaks = p_peaks
+	empty = peaks.duplicate()
 	cells = Board.all_cells(dims)
 	offsets = Board.neighbour_offsets(dims.size())
 	steps = Board.directions(dims.size())
@@ -61,20 +66,29 @@ func choose(ammo: Dictionary) -> Dictionary:
 	var move := _choose(ammo) if sure.is_empty() else {"weapon": "missile", "cell": sure.keys()[0]}
 	if move.weapon != "missile" or ammo.get("missile", 1) > 0:
 		return move
-	var others := cells.filter(func(c): return not shot.has(c) and c != move.cell)
+	var others := cells.filter(func(c): return _is_unknown(c) and c != move.cell)
 	if ammo.get("salvo", 0) > 0 and not others.is_empty():
 		move.weapon = "salvo"
 		move.other = _pick(others)
-	elif ammo.get("lookout", 0) == 0:  # only rockets left: along the row of the cell
-		var start: PackedInt32Array = move.cell.duplicate()
-		start[0] = 0
-		return {"weapon": "rocket", "start": start, "dir": _heading_dir(0)}
-	else:  # a lookout strikes like a missile
-		move.weapon = "lookout"
+		return move
+	if ammo.get("lookout", 0) > 0:  # it strikes like a missile
 		for h in dims.size() * 2:
-			if _in_bounds(_add(move.cell, _heading_dir(h))):
-				move.dir = _heading_dir(h)
-	return move
+			if _open(_add(move.cell, _heading_dir(h))):
+				return {"weapon": "lookout", "cell": move.cell, "dir": _heading_dir(h)}
+	return _rocket_to(move.cell)
+
+
+## Only rockets left: a line that reaches the cell, or else any one that can be flown.
+func _rocket_to(cell: PackedInt32Array) -> Dictionary:
+	for c in [cell] + cells:
+		for h in dims.size() * 2:
+			var start: PackedInt32Array = c
+			while _open(start):
+				var back := _add(start, _heading_dir(h ^ 1))
+				if not _in_bounds(back):
+					return {"weapon": "rocket", "start": start, "dir": _heading_dir(h)}
+				start = back
+	return {}
 
 
 func _choose(ammo: Dictionary) -> Dictionary:
@@ -178,7 +192,8 @@ func _build_tables() -> void:
 		id[cells[i]] = i
 	for c in cells:
 		for h in dims.size() * 2:
-			hop.append(id.get(_add(c, _heading_dir(h)), -1))
+			var next := _add(c, _heading_dir(h))
+			hop.append(PEAK if peaks.has(next) else id.get(next, OUT))
 	for step in steps:
 		var ship := Board.Ship.new()
 		var axes := range(dims.size()).filter(func(i): return step[i] != 0)
@@ -412,7 +427,9 @@ func _trace(at: PackedInt32Array, ships: Array, cell: int, heading: int, flying:
 			else:
 				h = turned[step][h]
 		var next := hop[cell * headings + h]
-		if next < 0:
+		if next == PEAK:
+			return TRAPPED
+		if next == OUT:
 			return _answer(cell, h, i + 2 if cell == first and h == heading ^ 1 else 0)
 		if next == first and h == heading:
 			return TRAPPED
@@ -427,7 +444,7 @@ func _best_line(seen: Array) -> Dictionary:
 	var headings := dims.size() * 2
 	for c in cells.size():
 		for h in headings:
-			if hop[c * headings + (h ^ 1)] >= 0:
+			if hop[c * headings + (h ^ 1)] != OUT or peaks.has(cells[c]):
 				continue  # not on the edge this heading enters from
 			var answers := {}
 			for s in sample:
@@ -446,13 +463,14 @@ func _best_rocket(seen: Array) -> Dictionary:
 	var headings := dims.size() * 2
 	for c in cells.size():
 		for h in headings:
-			if hop[c * headings + (h ^ 1)] >= 0:
+			if hop[c * headings + (h ^ 1)] != OUT or peaks.has(cells[c]):
 				continue  # not on the edge this heading enters from
 			var answers := {}
 			for s in sample:
 				var at := c
 				while at >= 0 and s[0][at] == 0:
 					at = hop[at * headings + h]
+				at = maxi(at, -1)
 				answers[at] = answers.get(at, 0) + 1  # -1: it met nothing
 			var worth: float = _bits(answers, sample.size()) + 2.0 * (1.0 - answers.get(-1, 0) / float(sample.size()))
 			if best.is_empty() or worth > best.worth:
@@ -535,6 +553,10 @@ func _pick(options: Array) -> PackedInt32Array:
 
 func _is_unknown(c: PackedInt32Array) -> bool:
 	return not shot.has(c) and not empty.has(c)
+
+
+func _open(c: PackedInt32Array) -> bool:
+	return _in_bounds(c) and not peaks.has(c)
 
 
 func _in_bounds(c: PackedInt32Array) -> bool:

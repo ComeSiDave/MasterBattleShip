@@ -10,3 +10,4 @@ enemy_weapons = PackedStringArray("radar", "missile", "radar", "missile")
 title = "la scorta"
 story = "Dove c'è una scorta, c'è qualcuno."
 ai_level = 2
+peaks = 4
