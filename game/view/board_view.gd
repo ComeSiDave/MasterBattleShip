@@ -31,11 +31,10 @@ const LAND_SPAN := Vector2(24.0, 18.0)  # cells of the clouds it covers
 const CLOUDS := preload("res://view/clouds.gdshader")
 const HOLE := 0.62  # radius of a hole, in cells
 const WOUND := 0.75  # of the one that shows a ship
-const LONE := 0.36  # and of the one of a lone hit
+const LONE := 0.5  # and of the one of a lone hit
 const OPEN_TIME := 3.0  # seconds before the vapour starts to close a hole, and to finish
 const HEAL_TIME := 10.0
-const TORN := 0.85  # what a missile tears stays torn, over a wreck or over nothing: this much of the hole never closes
-const HOLLOW := 0.4  # a burning cell stays a hollow in the clouds, closed at the bottom
+const TORN := 0.85  # what a missile tears stays torn, over a ship, a wreck or nothing: this much of the hole never closes
 const LIVE_FPS := 20.0  # the clouds move slowly: no need to redraw them at full speed
 const SPRITE := 1.2  # ships are drawn 1.2 cells wide
 const FALL_TIME := 2.4  # seconds from the last hit until the explosions on the ground are over
@@ -371,11 +370,11 @@ func _stir() -> void:
 
 
 ## Holes still open: x, y, radius in cells of the clouds, and how clear the view is, 0..1. A missile tears the clouds for
-## good; over a ship still flying they close again, and smoke or fire stays. A lone hit is only a small wound: its shape
-## must not tell which way the ship lies. The next hit on the same ship opens it wider, all along.
+## good, and the ship below stays in sight. A lone hit never opens past its own cell: it must not show where the ship
+## goes on. The next hit on the same ship opens it wider, all along.
 func _holes() -> PackedVector4Array:
 	var holes := PackedVector4Array()
-	var struck := {}  # hit cell -> [when to count from, how many hits, how much stays open]
+	var struck := {}  # hit cell -> [when to count from, how many hits]
 	for ship in board.ships:
 		var last := -INF
 		for cell in ship.hits:
@@ -383,13 +382,13 @@ func _holes() -> PackedVector4Array:
 		if ship.is_sunk():
 			last += FALL_TIME
 		for cell in ship.hits:
-			struck[cell] = [last, maxi(2, ship.hits.size()) if ship.is_sunk() else ship.hits.size(), TORN if ship.is_sunk() else HOLLOW]
+			struck[cell] = [last, maxi(2, ship.hits.size()) if ship.is_sunk() else ship.hits.size()]
 	var shots: Array = board.shots.keys()
 	shots.reverse()  # the latest first, in case there are too many
 	for cell in shots:
-		var info: Array = struck.get(cell, [booms.get([board, cell], clock), 0, TORN])
+		var info: Array = struck.get(cell, [booms.get([board, cell], clock), 0])
 		var age: float = clock - info[0]
-		var clear := maxf(info[2], 1.0 - smoothstep(OPEN_TIME, OPEN_TIME + HEAL_TIME, age))
+		var clear := maxf(TORN, 1.0 - smoothstep(OPEN_TIME, OPEN_TIME + HEAL_TIME, age))
 		if info[1] < 2:
 			clear *= smoothstep(0.0, 0.2, age)
 		if clear > 0.0:
@@ -413,8 +412,8 @@ func _smoke() -> Array:
 			smoke.append([Vector2(middle[0] + 0.5, middle[1] + 0.5) * scope, smoothstep(0.0, 1.5, since) * lerpf(1.0, 0.45, smoothstep(3.0, 10.0, since)) * scope, 0.6])
 		elif not show_ships:
 			for cell in ship.hits:
-				var on := smoothstep(0.2, 2.5, clock - booms.get([board, cell], clock))
-				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, 0.9 * on * scope, 0.0])
+				var since: float = clock - booms.get([board, cell], clock)  # thick at first, then a wisp: the ship must be seen
+				smoke.append([Vector2(cell[0] + 0.5, cell[1] + 0.5) * scope, smoothstep(0.2, 2.0, since) * lerpf(0.8, 0.35, smoothstep(2.5, 6.0, since)) * scope, 0.0])
 	return smoke
 
 
@@ -492,7 +491,7 @@ func _draw_wrecks() -> void:
 				else:
 					_draw_pieces(ship)
 					for cell in ship.hits:
-						_draw_fire(wrecks, _center(cell) - wrecks.position + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.9)
+						_draw_fire(wrecks, _center(cell) - wrecks.position + Vector2(0.1, -0.12) * cell_size, cell[0] + cell[1], 0.6)
 			continue
 		var pose := _pose(ship)
 		var middle: Vector2 = pose.middle - wrecks.position
