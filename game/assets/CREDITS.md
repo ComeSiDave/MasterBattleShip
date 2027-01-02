@@ -24,4 +24,4 @@
 
 Everything else was drawn for the game.
 
-`peaks_tint.webp` and `peaks_form.webp` were drawn for the game from the same real heights (Terrain Tiles). `hand.png` was drawn for the game.
+The five drawings of the mountains (`peaks_*.webp`) were drawn for the game from the same real heights (Terrain Tiles). `hand.png` and the pictures of the harbour (`harbour_*.webp`) were drawn for the game. So was the drifting haze (`haze.webp`).

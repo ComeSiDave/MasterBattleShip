@@ -24,6 +24,7 @@ const PAPER := Color("d8bd88")  # the chart, where it is most worn
 const Armory := preload("res://view/armory.gd")
 const InkBox := preload("res://view/ink_box.gd")
 const CloudDeck := preload("res://view/cloud_deck.gd")
+const Haze := preload("res://view/haze.gd")
 const Peaks := preload("res://view/peaks.gd")
 const LAND := preload("res://view/land.gdshader")
 const LAND_TINT := preload("res://assets/land_tint.webp")  # the lakes of Lombardy, real heights
@@ -98,6 +99,7 @@ var clouds := _layer(CLOUDS)
 var mountains := TextureRect.new()
 var deck := CloudDeck.new()
 var peaks := Peaks.new()
+var haze := Haze.new()
 var weapons: Array = []  # of each ship of the board, for its look
 var slip_box := InkBox.new(InkBox.TAG)
 var tags := {}  # ship -> [weapon, short text] on a paper slip
@@ -124,6 +126,9 @@ func _init() -> void:
 	mountains.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	mountains.texture = peaks.get_texture()
 	add_child(mountains)
+	haze.show_behind_parent = true
+	haze.over(deck.get_texture(), 14.0)
+	add_child(haze)
 	clouds.material.set_shader_parameter("sheet", deck.get_texture())
 	land.material.set_shader_parameter("tint", LAND_TINT)
 	land.material.set_shader_parameter("form", LAND_FORM)
@@ -165,6 +170,7 @@ func show_where(what: String) -> void:
 func light(hour: String) -> void:
 	deck.light(hour)
 	peaks.light(hour)
+	haze.light(hour)
 	for key in ["deep", "sun"]:
 		clouds.material.set_shader_parameter(key, CloudDeck.HOURS[hour][key])
 	for key in ["c_light", "c_shade", "deep", "sun"]:
@@ -360,6 +366,10 @@ func _dress_board() -> void:
 	for layer in [land, wrecks]:
 		layer.position = Vector2.ONE * FRAME * cell_size
 		layer.size = cells * cell_size
+	haze.position = land.position
+	haze.size = land.size
+	haze.wide = land.size.x * 1.15
+	haze.much = 0.5
 	clouds.position = Vector2.ONE * cell_size * (FRAME - SPILL)
 	clouds.size = (cells + Vector2.ONE * 2 * SPILL) * cell_size
 	clouds.material.set_shader_parameter("spill", SPILL * scope)

@@ -1,6 +1,6 @@
 extends Control
-## The first steps of a campaign, learned by doing: a printer's hand shows the gesture, a slip of paper says it in a few words.
-## Only the drawing of the radar stops the game, until a tap. For the rest who already knows plays on, and the lesson goes by. What has been taught is kept with the campaign.
+## How a lesson looks: a printer's hand shows the gesture, a slip of paper says it in a few words. Only the drawing of the radar stops everything, until a tap.
+## What it says, and when, is in drill.gd.
 
 const Tip := preload("res://view/tip.gd")
 const Rays := preload("res://view/rays.gd")
@@ -32,9 +32,6 @@ func _init() -> void:
 	var skin := StyleBoxFlat.new()  # a piece of the chart, torn like the menu: a plate is not that tall
 	skin.set_content_margin_all(34)
 	sheet.add_theme_stylebox_override("panel", skin)
-	sheet.material = Style.paper()
-	sheet.material.set_shader_parameter("torn", true)
-	sheet.material.set_shader_parameter("rip", 9999.0)
 	sheet.box.add_theme_constant_override("separation", 10)
 	sheet.box.add_child(Rays.new())
 	var go := Button.new()
@@ -89,6 +86,7 @@ func explain(near: Rect2, text: String) -> void:
 	tip.stays = false
 	tip.left = READ
 	await tip.hidden
+	await get_tree().process_frame  # what is shown again while it hides stays half hidden
 
 
 func put_away() -> void:

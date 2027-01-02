@@ -3,7 +3,8 @@ extends SubViewport
 
 const CloudDeck := preload("res://view/cloud_deck.gd")
 const SHADER := preload("res://view/peaks.gdshader")
-const TINT := preload("res://assets/peaks_tint.webp")
+## The same massif drawn by five hands: every sky has one of them.
+const TINTS := [preload("res://assets/peaks_rilievo.webp"), preload("res://assets/peaks_penna.webp"), preload("res://assets/peaks_granito.webp"), preload("res://assets/peaks_dolomia.webp"), preload("res://assets/peaks_ghiaccio.webp")]
 const FORM := preload("res://assets/peaks_form.webp")
 const ACROSS := 6.5  # cells the massif covers, see the shader
 const MOST := 16
@@ -21,7 +22,6 @@ func _init() -> void:
 	render_target_update_mode = UPDATE_DISABLED
 	rect.material = ShaderMaterial.new()
 	rect.material.shader = SHADER
-	rect.material.set_shader_parameter("tint", TINT)
 	rect.material.set_shader_parameter("form", FORM)
 	add_child(rect)
 
@@ -34,6 +34,7 @@ func light(hour: String) -> void:
 
 ## `px` is the side of a cell on the screen; the same `salt` always cuts the same piece of the massif.
 func dress(peaks: Dictionary, cells: Vector2, px: float, salt: int) -> void:
+	rect.material.set_shader_parameter("tint", TINTS[posmod(salt, TINTS.size())])
 	var spots := PackedVector2Array()
 	for cell in peaks.keys().slice(0, MOST):
 		spots.append(Vector2(cell[0] + 0.5, cell[1] + 0.5))

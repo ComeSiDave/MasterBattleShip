@@ -5,6 +5,7 @@ signal chosen(trip: int)
 
 const Campaign := preload("res://core/campaign.gd")
 const Header := preload("res://view/header.gd")
+const Haze := preload("res://view/haze.gd")
 const Style := preload("res://view/style.gd")
 const HOURS := {"alba": "dall'alba", "sera": "alla sera", "notte": "alla notte"}
 const COUNT := ["", "Un cielo", "Due cieli", "Tre cieli", "Quattro cieli", "Cinque cieli"]
@@ -16,6 +17,10 @@ var cards: Array[Button] = []
 func _init() -> void:
 	set_anchors_and_offsets_preset(PRESET_FULL_RECT)
 	material = Style.paper()
+	var haze := Haze.new()
+	haze.set_anchors_and_offsets_preset(PRESET_FULL_RECT)
+	haze.much = 0.3
+	add_child(haze)
 	var box := VBoxContainer.new()
 	box.set_anchors_and_offsets_preset(PRESET_FULL_RECT, PRESET_MODE_MINSIZE, 20)
 	box.alignment = BoxContainer.ALIGNMENT_CENTER

@@ -16,6 +16,8 @@ const Engraving := preload("res://view/engraving.gd")
 const Header := preload("res://view/header.gd")
 const Ledger := preload("res://view/ledger.gd")
 const Lesson := preload("res://view/lesson.gd")
+const Drill := preload("res://view/drill.gd")
+const Harbour := preload("res://view/harbour.gd")
 const Menu := preload("res://view/menu.gd")
 const Style := preload("res://view/style.gd")
 const Tip := preload("res://view/tip.gd")
@@ -71,6 +73,10 @@ var holding := ""  # the weapon under the finger
 var told := false  # and whether it has already said how it is used
 var tip := Tip.new()
 var lesson := Lesson.new()
+var drilling := false  # the match is the one of the tutorial
+var drawn := false  # the drawing of the radar has been shown
+var told_steps := []  # of the tutorial, those whose answer has been explained
+var harbour: Harbour  # made the first time somebody goes there
 var engraving := Engraving.new()
 var feel := Feel.new()
 var root := VBoxContainer.new()
@@ -219,7 +225,10 @@ func _ready() -> void:
 	add_child(free_screen)
 
 	_new_game()  # what lies behind the campaign screens
-	_continue()
+	if campaign.taught.is_empty() and campaign.level == 0 and campaign.stage == "play" and campaign.duel.is_empty():  # somebody new
+		_drill(-1)
+	else:
+		_continue()
 	get_window().size_changed.connect(_layout)
 	_layout()
 
@@ -228,24 +237,36 @@ func _fill_menu() -> void:
 	var leave := func(action: Callable): return func(): menu.turn(false); action.call()
 	menu.add("resume", "Riprendi", menu.turn.bind(false))
 	Style.main(menu.entries.resume)
-	menu.add("help", "Come si gioca", menu.read.bind(true))
+	menu.add("tutorial", "Tutorial", menu.read.bind("tutorial"))
+	for chapter in Drill.CHAPTERS:
+		menu.add(chapter[0], chapter[0], leave.call(_drill.bind(chapter[1])), "tutorial")
+	menu.add("help", "Le regole in breve", menu.read.bind("help"), "tutorial")
 	menu.add("sound", "", func(): feel.toggle_sound(); _refresh())
 	menu.add("free", "Partita libera", leave.call(free_screen.show))
+	menu.add("harbour", "Il porto (bozza)", leave.call(_to_harbour))
 	menu.add("campaign", "Torna alla campagna", leave.call(_continue))
 	menu.gap()
 	menu.add("resign", "", _ask_twice.bind("resign", _resign))
 	menu.add("restart", "", _ask_twice.bind("restart", _start_over))
 	menu.add("new", "Nuova campagna", leave.call(_new_campaign))
-	menu.add("back", "Indietro", menu.read.bind(false))
+	menu.add("back", "Indietro", menu.read.bind(""), "back")
 	menu.opened.connect(func(): sure = ""; _name_entries(); feel.play("tear"))
-	menu.read(false)
+	menu.read("")
+
+
+func _to_harbour() -> void:
+	if harbour == null:
+		harbour = Harbour.new()
+		harbour.theme = theme
+		add_child(harbour)
+	harbour.open()
 
 
 func _name_entries() -> void:
 	menu.entries.sound.text = "Suono: no" if feel.muted else "Suono: sì"
 	menu.show_entry("campaign", level < 0)
 	for key in LEAVE:  # before the first shot there is nothing to leave; once it is over, the button below goes on
-		menu.show_entry(key, phase == Phase.PLAY)
+		menu.show_entry(key, phase == Phase.PLAY and not drilling)
 		menu.entries[key].text = "Sicuro? Tocca ancora" if sure == key else LEAVE[key] + (" la spedizione" if key == "restart" and level >= 0 else "")
 		if sure == key:
 			menu.entries[key].add_theme_color_override("font_color", WARNING)
@@ -286,6 +307,10 @@ func _say(text: String) -> void:
 
 ## Picks the campaign up from where the save left it.
 func _continue() -> void:
+	if drilling:  # done, or had enough: it is not offered again by itself
+		drilling = false
+		lesson.put_away()
+		campaign.teach("tutorial")
 	level = campaign.level
 	overlay.hide()
 	match campaign.stage:
@@ -356,7 +381,9 @@ func _new_game() -> void:
 
 ## After a win the campaign goes on, after a loss the expedition is over: back to where they leave from.
 func _on_restart() -> void:
-	if level < 0:
+	if drilling:
+		_drill_repairs()
+	elif level < 0:
 		_new_game()
 	else:
 		_continue()
@@ -399,6 +426,8 @@ func _keep() -> void:
 
 func _start(rules: Resource, vs_ai: bool, ai: int) -> void:
 	m = Match.new(rules, randi())
+	drilling = false
+	told_steps = []
 	trips.hide()
 	_put_away()
 	_zoom_away()
@@ -480,65 +509,134 @@ func _on_ready() -> void:
 		note = ""
 		_say("")
 		_refresh()
-		if level == 0:
-			campaign.teach("ships")
 		_teach()
 
 
 # --- Lessons ---
 
-## The next thing to learn, if there is one: how to lay the fleet, the radar, the missile, and the mountains when they appear.
+## In the tutorial, the next step. In the campaign only the mountains, when they first appear.
 func _teach() -> void:
 	lesson.put_away()
+	var now := m
 	await get_tree().process_frame  # the boards find their place first
 	await get_tree().process_frame
-	if level < 0 or players[1].ai == null or trips.visible or fleet_screen.visible:
+	while zoom_tap.visible and m == now:
+		await get_tree().process_frame
+	if m != now or trips.visible or fleet_screen.visible or phase not in [Phase.PLACE, Phase.PLAY]:
 		return
-	if phase == Phase.PLACE and _to_learn("ships"):
+	if drilling:
+		_guide()
+	elif level >= 0 and phase == Phase.PLAY and m.turn == 0 and not m.sides[1].board.peaks.is_empty() and not campaign.taught.has("mountains"):
+		campaign.teach("mountains")
+		lesson.explain(target_view.get_global_rect(), "Montagne! Il radar che ci finisce contro non torna più. Lì non ci sono navi e non si tira")
+
+
+# --- Tutorial ---
+
+## A guided match, from any of its chapters, as often as one likes. It is a free match: the campaign waits where it was.
+func _drill(from: int) -> void:
+	level = -1
+	_start(Drill.rules(), true, 1)
+	drilling = true
+	drawn = false
+	Drill.hide_foes(m)
+	if from >= 0:
+		Drill.skip_to(m, mini(from, Drill.STEPS.size()))
+		phase = Phase.PLAY
+		target_view.settle()
+		own_view.settle()
+	_refresh()
+	if from >= Drill.STEPS.size():
+		phase = Phase.OVER
+		_drill_repairs()
+
+
+func _step() -> int:
+	return m.commands.filter(func(c): return c.type in ["radar", "missile"]).size() / 2
+
+
+func _guide() -> void:
+	var now := m
+	if phase == Phase.PLACE:
 		var cells: Array = m.sides[0].board.ships[0].cells
-		lesson.show_how(own_view.get_global_rect(), "Trascina le navi dove vuoi. Con un tocco girano", own_view.spot(_v(cells[cells.size() / 2])), Vector2(own_view.cell_size * (1.5 if cells[0][0] < m.rules.size[0] / 2 else -1.5), 0))
-	elif phase == Phase.PLAY and m.turn == 0:
-		var foe = m.sides[1].board
-		if _to_learn("radar"):
-			if _to_learn("rays"):
-				await lesson.show_radar()
-				campaign.teach("rays")
-				_teach()
-				return
-			lesson.show_how(target_view.get_global_rect(), "Le navi nemiche sono sotto le nuvole. Tocca il bordo: parte il radar", target_view.spot(_good_edge()))
-		elif _to_learn("missile"):
-			var hull := _hull_on(m.sides[0].rays[-1].path) if not m.sides[0].rays.is_empty() else BoardView.NO_AIM
-			if hull != BoardView.NO_AIM:
-				lesson.follow(_way(m.sides[0].rays[-1]), true)
-			lesson.show_how(target_view.get_global_rect(), "Ora il missile: tocca una casella" if hull == BoardView.NO_AIM else "Il radar ha urtato qualcosa qui. Tocca la casella: parte il missile", target_view.spot(hull) if hull != BoardView.NO_AIM else Vector2.INF)
-		elif not foe.peaks.is_empty() and not campaign.taught.has("mountains"):
-			campaign.teach("mountains")
-			lesson.explain(target_view.get_global_rect(), "Montagne! Il radar che ci finisce contro non torna più. Lì non ci sono navi e non si tira")
-
-
-func _to_learn(what: String) -> bool:
-	return level == 0 and not campaign.taught.has(what)
-
-
-## What the first radar and the first missile came to, told before the enemy answers.
-func _explain(e: Dictionary) -> void:
-	var what: String = e.get("weapon", "")
-	if what not in ["radar", "missile"] or not _to_learn(what):
+		lesson.show_how(own_view.get_global_rect(), "Questa è la tua flotta. Trascina le navi dove vuoi, con un tocco girano. Poi tocca Pronto", own_view.spot(_v(cells[cells.size() / 2])), Vector2(own_view.cell_size * (1.5 if cells[0][0] < m.rules.size[0] / 2 else -1.5), 0))
 		return
-	campaign.teach(what)
-	var text := "Colpita! Le navi sono lunghe: cerca qui attorno"
-	if what == "radar":
-		var ray: Dictionary = m.sides[0].rays[-1]
-		var clear: bool = not ray.path.any(func(c): return m.sides[1].board.occupied.has(c))
-		text = "È uscito dritto: qui non ha urtato navi" if clear else "È rimasto intrappolato tra le navi" if e.echo < 0 else "È tornato indietro: su questa linea c'è una nave" if e.echo > 0 else "È uscito di lato: una nave lo ha deviato. I due segni uguali dicono da dove è entrato e da dove è uscito"
+	if m.turn != 0:
+		return
+	var i := _step()
+	if i == 0 and not drawn:
+		drawn = true
+		await lesson.show_radar()
+	elif i > 0 and not told_steps.has(i) and Drill.ANSWERS[i - 1] != "":
+		told_steps.append(i)
+		await lesson.explain(own_view.get_global_rect(), Drill.ANSWERS[i - 1])
+	if m != now or not drilling or phase != Phase.PLAY:
+		return
+	var step: Array = Drill.STEPS[i]
+	var at := Vector2i(step[1][0], step[1][1])
+	if step[0] == "radar":
+		at -= Vector2i(step[2][0], step[2][1])
+	else:
+		lesson.follow(_way(m.sides[0].rays[1 if i < 4 else 0]), true)  # the ray that gave the ship away
+	lesson.show_how(target_view.get_global_rect(), step[3], target_view.spot(at))
+
+
+## Only what the hand shows is played: the lesson would make no sense otherwise.
+func _off_the_track(move: Dictionary) -> bool:
+	return drilling and move != Drill.move(_step())
+
+
+## What the move just made came to, told before the enemy answers.
+func _explain(e: Dictionary) -> void:
+	var i := _step()
+	if not drilling or Drill.STEPS[i][4] == "":
+		return
+	var now := m
+	if e.weapon == "radar":
 		await get_tree().create_timer(BoardView.ECHO_TIME + 0.3).timeout
-		if ray.echo >= 0:
-			lesson.follow(_way(ray))
-	elif e.result == "miss":
-		text = "A vuoto. La X ricorda dove hai già tirato"
-	elif e.result == "sunk":
-		text = "Abbattuta! Buttale giù tutte e hai vinto"
-	await lesson.explain(target_view.get_global_rect(), text)
+		if m != now:
+			return
+		lesson.follow(_way(m.sides[0].rays[-1]))
+	await lesson.explain(target_view.get_global_rect(), Drill.STEPS[i][4])
+
+
+## After the match: a ship to repair and one to take, with the hand on them.
+func _drill_repairs() -> void:
+	var lost: Dictionary = Campaign.START[Drill.VICTIM]
+	var home := Campaign.START.filter(func(s): return not is_same(s, lost))
+	var foes: Array = range(m.sides[1].fleet.size()).map(func(i): return {"length": m.sides[1].fleet[i], "weapon": m.sides[1].weapons[i]})
+	var items := home + [lost] + foes
+	fleet_screen.open("Dopo la vittoria", func(n): return "In volo %d   Abbattute 1   Riparazioni %d" % [home.size(), 2 - n], [["La mia flotta", _shown(home, "flying") + _shown([lost], "broken", true)], ["Flotta nemica", _shown(foes, "", true)]], 2, 2, "Avanti")
+	_guide_repairs(home.size())
+	var picked = await fleet_screen.closed
+	lesson.put_away()
+	if not drilling:
+		return
+	fleet_screen.open("Pronti a partire", func(_n): return "In volo %d. Il tutorial è finito: lo ritrovi nel menu, sotto la rosa dei venti" % (home.size() + picked.size()), [["La mia flotta", _shown(home + picked.map(func(i): return items[i]), "flying")]], 0, 0, "Alla campagna")
+	await fleet_screen.closed
+	if drilling:
+		_continue()
+
+
+func _guide_repairs(broken: int) -> void:
+	var was := -1
+	move_child(lesson, -1)
+	while drilling and fleet_screen.visible and fleet_screen.limit > 0:
+		var picked: Array = fleet_screen._picked()
+		var now := 2 if picked.size() == 2 else 1 if picked.has(broken) else 0
+		if now != was:
+			was = now
+			await get_tree().process_frame
+			await get_tree().process_frame
+			var on: Control = [fleet_screen.tiles[broken], fleet_screen.tiles[broken + 1], fleet_screen.done][now]
+			if now < 2:
+				fleet_screen.scroll.ensure_control_visible(on)
+			await get_tree().process_frame
+			var area := on.get_global_rect()
+			lesson.show_how(area, ["Questa è la nave che ti hanno abbattuto. Toccala: la ripari e torna a volare", "Ti resta una riparazione: usala su una nave nemica e diventa tua", "Ogni vittoria ti dà qualche riparazione: scegli tu se riparare o catturare"][now], area.position + area.size * Vector2(0.5, 0.4))
+		await get_tree().create_timer(0.1).timeout
+	lesson.put_away()
+	move_child(lesson, trips.get_index())
 
 
 ## Where a ray ran, from edge to edge, on the screen: only where it starts, turns and ends.
@@ -551,27 +649,6 @@ func _way(ray: Dictionary) -> PackedVector2Array:
 	for end in [[0, 1], [-1, -2]]:  # free of the marks in the margin
 		out[end[0]] = out[end[0]].move_toward(out[end[1]], target_view.cell_size * 0.5)
 	return out
-
-
-## An edge whose radar has something to tell: it meets one cell of a ship, and only one.
-func _good_edge() -> Vector2i:
-	var w: int = m.rules.size[0]
-	var h: int = m.rules.size[1]
-	for i in w * h:
-		for way: Vector2i in [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]:
-			var start := Vector2i(0 if way.x > 0 else w - 1, i) if way.x != 0 else Vector2i(i, 0 if way.y > 0 else h - 1)
-			if start.x < w and start.y < h and _hull_on(m.sides[1].board.trace_ray(_cell(start), _cell(way)).path) != BoardView.NO_AIM:
-				return start - way
-	return Vector2i(-1, h / 2)
-
-
-## The cell of the only hull a ray met, or NO_AIM.
-func _hull_on(path: Array) -> Vector2i:
-	var met := {}
-	for c in path:
-		if m.sides[1].board.occupied.has(c):
-			met[c] = true
-	return _v(met.keys()[0]) if met.size() == 1 else BoardView.NO_AIM
 
 
 # --- Turns ---
@@ -672,6 +749,9 @@ func _human_move(move: Dictionary) -> void:
 		feel.play("no")
 		_refresh()
 		return
+	if _off_the_track(move):
+		feel.play("no")
+		return
 	var before := m.commands.size()
 	var message := _fire(move)
 	if m.commands.size() > before:
@@ -754,7 +834,7 @@ func _after_move(message: String) -> void:
 		if m == now and not m.is_over():  # nobody gave up in the meantime
 			await _zoom_in()
 		if m == now and not m.is_over():
-			_after_move(_fire(next.ai.choose(m.arsenal(m.turn))) + ("\n" + message if message != "" else ""))
+			_after_move(_fire(Drill.answer(m, _step()) if drilling else next.ai.choose(m.arsenal(m.turn))) + ("\n" + message if message != "" else ""))
 			_zoom_out()
 	elif players[1].ai == null:
 		note = ""
@@ -913,7 +993,7 @@ func _show_place() -> void:
 		_light(place[1][sky])
 		return
 	engraving.show_sky(hash(m.rng_seed))
-	header.show_sky("Cielo libero", 0, 0, hash(m.rng_seed))
+	header.show_sky("Tutorial" if drilling else "Cielo libero", 0, 0, hash(m.rng_seed))
 	_light(BoardView.CloudDeck.HOURS.keys()[hash(m.rng_seed) % BoardView.CloudDeck.HOURS.size()])  # another match, another hour
 
 
@@ -1008,6 +1088,8 @@ func _low(v: int) -> String:
 
 
 func _restart_text() -> String:
+	if drilling:
+		return "Avanti"
 	if level < 0:
 		return "Nuova partita"
 	return "Avanti" if m.winner == 0 else "Alle spedizioni"

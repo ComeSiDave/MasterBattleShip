@@ -3,6 +3,7 @@ shader_type canvas_item;
 
 uniform sampler2D chart : filter_linear, repeat_disable;
 uniform bool torn = false;  // seen through a tear in the chart above
+uniform bool slip = false;  // a small piece lying on the chart: creased, lit from above, with its shadow
 uniform vec2 hub;  // where the tear starts
 uniform float rip = 0.0;  // how far it has gone
 uniform float left = 0.0;
@@ -44,5 +45,23 @@ void fragment() {
 		COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * vec3(0.80, 0.64, 0.46), 1.0 - smoothstep(1.0, 17.0, fray));  // browned with age
 		COLOR.rgb = mix(COLOR.rgb, vec3(0.42, 0.28, 0.16), 0.85 * (1.0 - smoothstep(0.8, 3.0, open + 1.6 * noise(at / 7.0))));  // the dark is the very edge: nothing lies past it
 		COLOR.a = smoothstep(-0.7, 0.7, open) * step(0.5, rip);
+		if (slip) {
+			vec2 size = at + far;
+			vec2 p = at + vec2(left, top);
+			float lit = 0.0;  // the paper is not flat: waves, wrinkles, grain
+			lit += 1.5 * (noise(p / 46.0 + 0.06) - noise(p / 46.0));
+			lit += 1.1 * (abs(noise(p / 21.0 + 0.09)) - abs(noise(p / 21.0)));
+			lit += 0.10 * noise(p / 1.6) + 0.08 * noise(p / vec2(9.0, 1.3));
+			float fold = at.x - size.x * 0.36 - 5.0 * noise(at / 24.0) - 0.05 * at.y;  // it was kept folded in a pocket
+			float other = at.y - size.y * 0.56 - 4.0 * noise(at / 30.0) + 0.03 * at.x;
+			lit += 0.16 * exp(-abs(fold - 2.0) / 3.5) - 0.24 * exp(-abs(fold + 1.5) / 3.0) + 0.14 * exp(-abs(other - 2.0) / 3.5) - 0.2 * exp(-abs(other + 1.5) / 3.0);
+			float rise = open - hole(at + vec2(-2.5, -3.0), size);
+			lit += clamp(-rise, -2.0, 2.0) * 0.10 * (1.0 - smoothstep(2.0, 11.0, open));  // the torn edge curls up
+			COLOR.rgb *= 1.0 + lit;
+			float stain = smoothstep(0.16, 0.34, noise(p / 37.0 + 7.0)) * 0.22;
+			COLOR.rgb = mix(COLOR.rgb, COLOR.rgb * vec3(0.78, 0.62, 0.42), stain);
+			float shade = 0.5 * smoothstep(-5.0, 4.0, hole(at - vec2(4.0, 6.0), size));
+			COLOR = vec4(mix(vec3(0.07, 0.05, 0.04), COLOR.rgb, COLOR.a), max(COLOR.a, shade));
+		}
 	}
 }

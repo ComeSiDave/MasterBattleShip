@@ -2,22 +2,22 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c4cma75v8qryb"
-path="res://.godot/imported/peaks_tint.webp-5f371a88d33829aed7bdc48cef133520.ctex"
+uid="uid://br1lrnek6jn6j"
+path="res://.godot/imported/harbour_station.webp-38e15d578e60402beb0f4cff05d69693.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/peaks_tint.webp"
-dest_files=["res://.godot/imported/peaks_tint.webp-5f371a88d33829aed7bdc48cef133520.ctex"]
+source_file="res://assets/harbour_station.webp"
+dest_files=["res://.godot/imported/harbour_station.webp-38e15d578e60402beb0f4cff05d69693.ctex"]
 
 [params]
 
-compress/mode=1
+compress/mode=0
 compress/high_quality=false
-compress/lossy_quality=0.8
+compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1

@@ -23,6 +23,8 @@ var sheet := ColorRect.new()
 var box := VBoxContainer.new()
 var help := Label.new()
 var entries := {}  # name -> its button
+var pages := {}  # name -> the page it is on, "" the first
+var page := ""
 var gone := {}  # names of the entries that make no sense now
 var open := false
 var tween: Tween
@@ -60,7 +62,7 @@ func _init() -> void:
 	add_child(rose)
 
 
-func add(key: String, text: String, on_press: Callable) -> void:
+func add(key: String, text: String, on_press: Callable, on_page := "") -> void:
 	var b := Button.new()
 	b.text = text
 	b.custom_minimum_size.y = 54
@@ -68,6 +70,7 @@ func add(key: String, text: String, on_press: Callable) -> void:
 	b.pressed.connect(on_press)
 	box.add_child(b)
 	entries[key] = b
+	pages[key] = on_page
 
 
 ## Room between what is used often and what throws something away.
@@ -111,7 +114,7 @@ func turn(on: bool) -> void:
 	if on == open:
 		return
 	if on:
-		read(false)  # before it counts as open, or it would show at full length for a moment
+		read("")  # before it counts as open, or it would show at full length for a moment
 		opened.emit()
 		_tear(0.0)
 	open = on
@@ -136,14 +139,19 @@ func show_entry(key: String, on: bool) -> void:
 		gone.erase(key)
 	else:
 		gone[key] = true
-	entries[key].visible = on and not help.visible
+	entries[key].visible = _here(key)
 
 
-## The rules in short, in place of the entries.
-func read(on: bool) -> void:
-	help.visible = on
+func _here(key: String) -> bool:
+	return not gone.has(key) and (pages[key] == page or key == "back" and page != "")
+
+
+## Another page in place of the entries: the rules in short, or the chapters of the tutorial.
+func read(p_page: String) -> void:
+	page = p_page
+	help.visible = page == "help"
 	for key in entries:
-		entries[key].visible = (key == "back") == on and not gone.has(key)
+		entries[key].visible = _here(key)
 	if open:
 		_tear.call_deferred(1.0)
 
